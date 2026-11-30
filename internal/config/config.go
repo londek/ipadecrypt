@@ -92,6 +92,11 @@ type Device struct {
 	Auth DeviceAuth `json:"auth,omitempty"`
 	UDID string     `json:"udid,omitempty"`
 	USB  bool       `json:"usb,omitempty"`
+
+	// HostKey is the SHA256 fingerprint of the device's SSH host key, saved
+	// the first time it answers. It identifies the device on the network,
+	// so ipadecrypt can find it again when its IP address changes.
+	HostKey string `json:"hostKey,omitempty"`
 }
 
 type DeviceAuth struct {

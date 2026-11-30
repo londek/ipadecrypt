@@ -154,7 +154,13 @@ func status(color, glyph, plain, format string, args ...any) {
 		head = "  " + plain + " " + lines[0]
 	}
 
-	fmt.Fprintln(Out, truncate(head, width()))
+	// Truncating keeps the line from wrapping so Erase can redraw it; off a
+	// terminal there is nothing to redraw, and cutting would lose the message.
+	if IsTTY() {
+		head = truncate(head, width())
+	}
+
+	fmt.Fprintln(Out, head)
 
 	for _, cont := range lines[1:] {
 		fmt.Fprintln(Out, "    "+cont)

@@ -33,6 +33,7 @@ var (
 	bootstrapReset     bool
 	bootstrapSkipLogin bool
 	bootstrapRemint    bool
+	bootstrapArcade    bool
 
 	decryptExtVerID       string
 	decryptOutput         string
@@ -78,6 +79,7 @@ func main() {
 	bootstrap.Flags().BoolVar(&bootstrapReset, "reset", false, "forget cached credentials and re-prompt")
 	bootstrap.Flags().BoolVar(&bootstrapSkipLogin, "skip-login", false, "do not login to the App Store. ipadecrypt won't be able to use any App Store related features")
 	bootstrap.Flags().BoolVar(&bootstrapRemint, "remint", false, "re-run credential minting even if one is already cached for the account")
+	bootstrap.Flags().BoolVar(&bootstrapArcade, "arcade", false, "only mint the Apple Arcade credential (needs an Arcade app from this Apple ID on the device); skips the App Store sign-in")
 
 	bootstrapTestFlight := &cobra.Command{
 		Use:   "testflight",
@@ -169,7 +171,15 @@ func main() {
 	}
 	gui.Flags().BoolVar(&guiNoBrowser, "no-browser", false, "print the URL instead of opening it in the default browser")
 
-	root.AddCommand(bootstrap, decrypt, versions, testFlight, gui)
+	devices := &cobra.Command{
+		Use:   "devices",
+		Short: "List iOS devices on USB and SSH servers on the local network",
+		Long:  "Lists iOS devices attached over USB and scans this machine's local network for SSH servers, marking the configured device. The scan only reads each server's SSH host key; it never logs in.",
+		Args:  cobra.NoArgs,
+		Run:   devicesHandler,
+	}
+
+	root.AddCommand(bootstrap, decrypt, versions, testFlight, gui, devices)
 
 	if err := root.Execute(); err != nil {
 		os.Exit(1)

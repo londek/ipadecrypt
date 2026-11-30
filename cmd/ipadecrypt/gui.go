@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	_ "embed"
@@ -22,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/londek/ipadecrypt/internal/discover"
 	"github.com/londek/ipadecrypt/internal/tui"
 	"github.com/spf13/cobra"
 )
@@ -91,6 +93,7 @@ func guiHandler(cmd *cobra.Command, _ []string) {
 	mux.HandleFunc("GET /{$}", s.page)
 	mux.HandleFunc("GET /api/status", s.api(s.status))
 	mux.HandleFunc("POST /api/device", s.api(s.saveDevice))
+	mux.HandleFunc("GET /api/devices", s.api(s.findDevices))
 	mux.HandleFunc("POST /api/job", s.api(s.startJob))
 	mux.HandleFunc("GET /api/job", s.api(s.pollJob))
 	mux.HandleFunc("POST /api/job/input", s.api(s.jobInput))
@@ -321,6 +324,12 @@ func (s *guiServer) saveDevice(r *http.Request) (any, error) {
 		d.Auth.KeyPassphrase = ""
 	}
 
+	// The saved host key identifies the device at its old address; keeping
+	// it would let a later check move the config back to that device.
+	if d.USB != req.USB || d.Host != req.Host {
+		d.HostKey = ""
+	}
+
 	d.USB = req.USB
 	d.User = req.User
 	d.Auth.Kind = req.AuthKind
@@ -345,6 +354,63 @@ func (s *guiServer) saveDevice(r *http.Request) (any, error) {
 	}
 
 	return map[string]bool{"ok": true}, nil
+}
+
+type guiFoundHost struct {
+	Addr   string `json:"addr"`
+	Name   string `json:"name,omitempty"`
+	Banner string `json:"banner,omitempty"`
+	Yours  bool   `json:"yours"` // same SSH host key as the saved device
+}
+
+type guiDevices struct {
+	USB      []discover.USBDevice `json:"usb"`
+	USBError string               `json:"usbError,omitempty"`
+	Network  []guiFoundHost       `json:"network"`
+	Subnets  []string             `json:"subnets"`
+	Port     int                  `json:"port"`
+}
+
+// findDevices lists iOS devices on USB and SSH servers on the local network
+// for the Setup form. The scan reads host keys only; it never logs in.
+func (s *guiServer) findDevices(r *http.Request) (any, error) {
+	cfg, _, err := loadConfigOrDefault(rootDirOverride)
+	if err != nil {
+		return nil, err
+	}
+
+	port := devicePort(cfg.Device)
+	res := guiDevices{Port: port, USB: []discover.USBDevice{}, Network: []guiFoundHost{}}
+
+	usb, err := discover.USBDevices(r.Context())
+	if err != nil {
+		res.USBError = err.Error()
+	} else if usb != nil {
+		res.USB = usb
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), deviceScanTimeout)
+	defer cancel()
+
+	hosts, subnets, err := discover.ScanSSH(ctx, port)
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		return nil, fmt.Errorf("scan network: %w", err)
+	}
+
+	for _, sn := range subnets {
+		res.Subnets = append(res.Subnets, sn.String())
+	}
+
+	for _, h := range hosts {
+		res.Network = append(res.Network, guiFoundHost{
+			Addr:   h.Addr,
+			Name:   h.Name,
+			Banner: h.Banner,
+			Yours:  cfg.Device.HostKey != "" && h.Fingerprint == cfg.Device.HostKey,
+		})
+	}
+
+	return res, nil
 }
 
 func orDefault(v, def int) int {
@@ -373,7 +439,7 @@ type guiJobRequest struct {
 	KeepWatch       bool   `json:"keepWatch"`
 	PatchDeviceType bool   `json:"patchDeviceType"`
 	Uninstall       string `json:"uninstall"` // auto | force | never
-	Remint          bool   `json:"remint"`
+	Mint            string `json:"mint"`      // missing | remint | arcade
 	Accept          bool   `json:"accept"`
 }
 
@@ -475,12 +541,16 @@ func jobArgs(req guiJobRequest) (title string, args []string, err error) {
 		return "Decrypt " + target, append(args, "--", target), nil
 
 	case "bootstrap":
-		args = []string{"bootstrap"}
-		if req.Remint {
-			args = append(args, "--remint")
+		switch req.Mint {
+		case "", "missing":
+			return "Setup", []string{"bootstrap"}, nil
+		case "remint":
+			return "Setup", []string{"bootstrap", "--remint"}, nil
+		case "arcade":
+			return "Mint Apple Arcade credential", []string{"bootstrap", "--arcade"}, nil
 		}
 
-		return "Setup", args, nil
+		return "", nil, badRequest("unknown mint option %q", req.Mint)
 
 	case "testflight-bootstrap":
 		return "TestFlight sign-in", []string{"bootstrap", "testflight"}, nil

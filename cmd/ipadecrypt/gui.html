@@ -107,6 +107,7 @@
     <dl class="panel status" id="status" aria-label="Setup status">
       <dt>Apple ID</dt><dd id="st-email">…</dd>
       <dt>Credential</dt><dd id="st-cred">…</dd>
+      <dt>Arcade credential</dt><dd id="st-arcade">…</dd>
       <dt>Device</dt><dd id="st-device">…</dd>
       <dt>TestFlight</dt><dd id="st-tf">…</dd>
     </dl>
@@ -180,8 +181,13 @@
 
       <section role="tabpanel" id="p-setup" aria-labelledby="tab-setup" hidden>
         <span class="hint">Setup signs in to the App Store and mints your decryption credential once from a jailbroken device.
-          Passwords and codes are asked for in the panel on the right as setup needs them.</span>
+          Passwords and codes are asked for in the output panel as setup needs them.</span>
         <h3>Jailbroken device</h3>
+        <div class="actions">
+          <button class="secondary" id="s-find">Find devices</button>
+          <span class="hint" id="s-find-status" role="status"></span>
+        </div>
+        <div class="apps" id="s-found"></div>
         <label>Connection
           <select id="s-conn">
             <option value="net">Network (device IP over Wi-Fi)</option>
@@ -202,7 +208,14 @@
           </select>
         </label>
         <label id="s-key-l" hidden>Private key path <input type="text" id="s-key" value="~/.ssh/id_ed25519" spellcheck="false"></label>
-        <label class="check"><input type="checkbox" id="s-remint"> Mint the credential again (e.g. to add Apple Arcade)</label>
+        <label>Credential
+          <select id="s-mint">
+            <option value="missing">Sign in, and mint if not minted yet</option>
+            <option value="remint">Sign in and mint again (regular and Arcade)</option>
+            <option value="arcade">Only the Apple Arcade credential</option>
+          </select>
+          <span class="hint" id="s-mint-hint"></span>
+        </label>
         <div class="actions"><button class="primary run" id="s-run">Run setup</button></div>
         <div class="toast" id="s-err" role="alert"></div>
       </section>
@@ -237,12 +250,20 @@ const token = new URLSearchParams(location.search).get("token") || "";
 const $ = (id) => document.getElementById(id);
 
 async function api(path, body) {
-  const res = await fetch(path, {
-    method: body === undefined ? "GET" : "POST",
-    headers: { "X-Token": token, "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "X-Token": token, "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    // The server quit (Ctrl-C, closed terminal): a new launch has a new
+    // port and token, so this page can't reconnect.
+    throw new Error("ipadecrypt gui has stopped. Run `ipadecrypt gui` again and use the new link.");
+  }
   const data = await res.json().catch(() => null);
+  if (res.status === 403) throw new Error("This link is from an earlier launch. Use the link `ipadecrypt gui` printed.");
   if (!res.ok) throw new Error((data && data.error) || res.statusText);
   return data;
 }
@@ -264,8 +285,8 @@ async function loadStatus(fillForms) {
   const st = await api("/api/status");
   $("ver").textContent = st.version;
   $("st-email").innerHTML = st.signedIn ? esc(st.email) : pill(false, "not signed in");
-  $("st-cred").innerHTML = pill(st.credential, st.credential ? "minted" : "missing") +
-    (st.arcadeCredential ? " " + pill(true, "Arcade") : "");
+  $("st-cred").innerHTML = pill(st.credential, st.credential ? "minted" : "missing");
+  $("st-arcade").innerHTML = pill(st.arcadeCredential, st.arcadeCredential ? "minted" : "missing");
   const d = st.device;
   $("st-device").innerHTML = d.configured
     ? esc(`${d.user || "?"}@${d.usb ? "usb" : d.host}:${d.port}`) : pill(false, "not set up");
@@ -283,6 +304,8 @@ async function loadStatus(fillForms) {
       if (d.keyPath) $("s-key").value = d.keyPath;
     }
     if (!st.signedIn) tabs[2].click();
+    // Once the regular credential exists, the only mint left is Arcade's.
+    if (st.credential && !st.arcadeCredential) $("s-mint").value = "arcade";
     syncSetup();
   }
 }
@@ -293,8 +316,82 @@ function syncSetup() {
   $("s-udid-l").hidden = !usb;
   $("s-port").placeholder = usb ? "2222" : "22";
   $("s-key-l").hidden = $("s-auth").value !== "key";
+  const arcade = $("s-mint").value === "arcade";
+  $("s-run").textContent = arcade ? "Mint Arcade credential" : "Run setup";
+  $("s-mint-hint").textContent = arcade
+    ? "Needs an Apple Arcade app from this Apple ID installed on the device. Skips the App Store sign-in."
+    : "";
 }
-for (const id of ["s-conn", "s-auth"]) $(id).addEventListener("change", syncSetup);
+for (const id of ["s-conn", "s-auth", "s-mint"]) $(id).addEventListener("change", syncSetup);
+
+// ---- device discovery ----
+function foundRow(label, detail, tag, onUse) {
+  const row = document.createElement("div");
+  row.className = "app";
+  const text = document.createElement("span");
+  text.textContent = label + (detail ? "  ·  " + detail : "");
+  text.title = text.textContent;
+  row.append(text);
+  if (tag) {
+    const pill = document.createElement("span");
+    pill.className = "pill yes";
+    pill.textContent = tag;
+    row.append(pill);
+  }
+  const use = document.createElement("button");
+  use.className = "secondary";
+  use.type = "button";
+  use.textContent = "Use";
+  use.addEventListener("click", onUse);
+  row.append(use);
+  return row;
+}
+
+function foundHeading(text) {
+  const h = document.createElement("div");
+  h.className = "dev";
+  h.textContent = text;
+  return h;
+}
+
+$("s-find").addEventListener("click", async () => {
+  const btn = $("s-find"), list = $("s-found"), status = $("s-find-status");
+  btn.disabled = true;
+  list.textContent = "";
+  status.textContent = "Scanning USB and the local network…";
+  try {
+    const r = await api("/api/devices");
+    status.textContent = r.subnets && r.subnets.length ? `Scanned ${r.subnets.join(", ")} for SSH on port ${r.port}.` : "No local network to scan.";
+
+    list.append(foundHeading("Network: SSH servers (the jailbroken device is one of these)"));
+    if (!r.network.length) list.append(foundHeading("None answered. Is the device awake, on this Wi-Fi, with OpenSSH installed?"));
+    for (const h of r.network) {
+      list.append(foundRow(h.addr + (h.name ? ` (${h.name})` : ""), h.banner, h.yours ? "your device" : "", () => {
+        $("s-conn").value = "net";
+        $("s-host").value = h.addr;
+        syncSetup();
+        $("s-host").focus();
+      }));
+    }
+
+    list.append(foundHeading("USB: attached iOS devices (not all accept SSH)"));
+    if (r.usbError) list.append(foundHeading(r.usbError));
+    else if (!r.usb.length) list.append(foundHeading("None attached."));
+    for (const u of r.usb) {
+      const detail = [u.model, u.osVersion && "iOS " + u.osVersion].filter(Boolean).join(", ");
+      list.append(foundRow(u.name || u.udid, detail, "", () => {
+        $("s-conn").value = "usb";
+        $("s-udid").value = u.udid;
+        syncSetup();
+        $("s-udid").focus();
+      }));
+    }
+  } catch (err) {
+    status.textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 // ---- job console ----
 let next = 0, pending = "", running = false, cancelled = false, lastStatus = "", savedPath = "", polling = false, promptMasked = false, promptLabel = "";
@@ -474,7 +571,7 @@ $("s-run").addEventListener("click", async () => {
     authKind: $("s-auth").value,
     keyPath: $("s-key").value,
   });
-  const err = await start({ kind: "bootstrap", remint: $("s-remint").checked }, saveDevice);
+  const err = await start({ kind: "bootstrap", mint: $("s-mint").value }, saveDevice);
   if (err) $("s-err").textContent = err.message;
 });
 

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 )
 
@@ -53,5 +54,22 @@ func TestLiveGUIRecords(t *testing.T) {
 		if output.String() != want {
 			t.Fatalf("records=%v: output = %q, want %q", enabled, output.String(), want)
 		}
+	}
+}
+
+func TestStatusNotTruncatedOffTerminal(t *testing.T) {
+	previous := Out
+	defer func() { Out = previous }()
+
+	var output bytes.Buffer
+
+	Out = &output
+
+	msg := strings.Repeat("x", 150)
+	Err("%s", msg)
+
+	want := "  [err] " + msg + "\n"
+	if output.String() != want {
+		t.Fatalf("output = %q, want %q", output.String(), want)
 	}
 }

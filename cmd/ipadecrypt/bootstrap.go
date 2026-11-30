@@ -28,6 +28,17 @@ func bootstrapHandler(cmd *cobra.Command, args []string) {
 	upd := updater.Start(context.Background(), resolveVersion(), cfg)
 	defer upd.Wait()
 
+	if bootstrapArcade {
+		if bootstrapReset || bootstrapSkipLogin || bootstrapRemint {
+			tui.Err("--arcade can't be combined with --reset, --skip-login or --remint")
+			return
+		}
+
+		bootstrapArcadeOnly(cfg, paths)
+
+		return
+	}
+
 	if bootstrapReset {
 		cfg.Apple = config.Apple{}
 		cfg.Device = config.Device{Port: 22}
@@ -84,6 +95,10 @@ func bootstrapHandler(cmd *cobra.Command, args []string) {
 	if credentialCached(paths, dsid, false) && !bootstrapRemint {
 		tui.OK("credential already cached for this account")
 		tui.Info("pass --remint to replace it")
+
+		if !credentialCached(paths, dsid, true) {
+			tui.Info("no Apple Arcade credential yet: pass --arcade to mint only that one")
+		}
 	} else {
 		tui.Info("This connects once to your jailbroken device to extract a reusable\n16-byte account key. After this, every decrypt runs offline - no device.")
 		tui.Info("Requirements on the device:")
@@ -97,6 +112,10 @@ func bootstrapHandler(cmd *cobra.Command, args []string) {
 
 		if err := cfg.Save(); err != nil {
 			tui.Err("save config: %v", err)
+			return
+		}
+
+		if !ensureDeviceReachable(cfg, true) {
 			return
 		}
 
@@ -155,6 +174,37 @@ func bootstrapTestFlightSession(ctx context.Context, cfg *config.Config, paths *
 	}
 }
 
+// bootstrapArcadeOnly mints just the Apple Arcade credential for the signed-in
+// account, e.g. after installing an Arcade app once the regular credential is
+// cached. Minting needs only the device and the account's DSID, so it skips the
+// App Store sign-in (and its two-factor prompt).
+func bootstrapArcadeOnly(cfg *config.Config, paths *config.Paths) {
+	tui.Step(1, 1, "Mint your Apple Arcade credential")
+
+	dsid := cfg.Apple.DirectoryServicesIdentifier
+	if dsid == "" {
+		tui.Err("no Apple account configured")
+		tui.Info("run `ipadecrypt bootstrap` first to sign in and mint your credential")
+
+		return
+	}
+
+	if err := promptMintDevice(cfg); err != nil {
+		return
+	}
+
+	if err := cfg.Save(); err != nil {
+		tui.Err("save config: %v", err)
+		return
+	}
+
+	if !ensureDeviceReachable(cfg, true) {
+		return
+	}
+
+	mintArcadeCredential(cfg, paths, dsid)
+}
+
 // mintArcadeCredential mints the account's Apple Arcade credential when an
 // Arcade app from it is installed on the device. Only Arcade apps need it, so
 // it never fails bootstrap.
@@ -167,7 +217,7 @@ func mintArcadeCredential(cfg *config.Config, paths *config.Paths, dsid string) 
 	switch {
 	case errors.Is(err, credmint.ErrNoArcadeApp):
 		live.Stop()
-		tui.Info("no Apple Arcade app from this Apple ID is installed - skipped the Arcade credential.\nOnly Arcade apps need it: install one and re-run `ipadecrypt bootstrap --remint`.")
+		tui.Info("no Apple Arcade app from this Apple ID is installed - skipped the Arcade credential.\nOnly Arcade apps need it: install one and run `ipadecrypt bootstrap --arcade`.")
 	case err != nil:
 		live.Fail("Arcade credential mint failed: %v", err)
 		tui.Info("regular App Store apps are unaffected; only Apple Arcade apps need this credential")
@@ -198,6 +248,11 @@ func verifyDeviceDecryptReady(cfg *config.Config) {
 	tui.Info("A few apps can't be decrypted offline; ipadecrypt falls back to\ndecrypting them on this device. That needs two Sileo packages - offline\ndecryption works without them:")
 	tui.Bullet("AppSync Unified   bypasses installd's signature check (repo: https://lukezgd.github.io/repo)")
 	tui.Bullet("appinst           installs the patched IPA on the device")
+
+	if !ensureDeviceReachable(cfg, true) {
+		tui.Warn("on-device fallback not checked - the device isn't reachable")
+		return
+	}
 
 	live := tui.NewLive()
 	live.Spin("connecting to the device")
