@@ -160,7 +160,16 @@ func main() {
 	testFlightDecrypt.Flags().BoolVarP(&decryptVerbose, "verbose", "v", false, "print the output path during decryption")
 	testFlight.AddCommand(testFlightDecrypt)
 
-	root.AddCommand(bootstrap, decrypt, versions, testFlight)
+	gui := &cobra.Command{
+		Use:   "gui",
+		Short: "Open a local web interface for setup, decrypting and TestFlight",
+		Long:  "Serves a browser interface on 127.0.0.1 that runs ipadecrypt's commands for you. The page is reachable only from this machine and only with the per-launch link printed at start-up.",
+		Args:  cobra.NoArgs,
+		Run:   guiHandler,
+	}
+	gui.Flags().BoolVar(&guiNoBrowser, "no-browser", false, "print the URL instead of opening it in the default browser")
+
+	root.AddCommand(bootstrap, decrypt, versions, testFlight, gui)
 
 	if err := root.Execute(); err != nil {
 		os.Exit(1)

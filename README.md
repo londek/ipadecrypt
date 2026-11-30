@@ -126,6 +126,17 @@ ipadecrypt testflight link <link-or-code> [--accept]
 ipadecrypt testflight decrypt <app-id> [--version <version>]
 ```
 
+### Graphical interface
+
+```sh
+ipadecrypt gui
+```
+
+Opens a local browser interface for setup, decrypting and TestFlight. It
+runs the same commands as above and relays their prompts (passwords,
+two-factor codes) into the page. The server listens on `127.0.0.1` only and
+requires the per-launch link it prints. `versions` is terminal-only.
+
 ## Known issues
 
 - Only the supported SINF/SUPF/SUPP license formats decrypt offline; apps shipping a newer, unsupported `SC_Info` format fall back to the on-device path when a device is configured.
