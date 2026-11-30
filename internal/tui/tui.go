@@ -17,6 +17,18 @@ import (
 
 var Out io.Writer = os.Stderr
 
+// guiEnv is set by `ipadecrypt gui` on the child processes it runs. When the
+// output isn't a terminal, Live lines then emit machine-readable records the
+// GUI turns into a status line and progress bar:
+//
+//	@@live <cur> <max> <message>
+//	@@live-end
+//
+// Without it, non-TTY output is unchanged.
+const guiEnv = "IPADECRYPT_GUI"
+
+var guiRecords = os.Getenv(guiEnv) != ""
+
 const (
 	ansiReset = "\x1b[0m"
 	ansiDim   = "\x1b[2m"
@@ -142,7 +154,13 @@ func status(color, glyph, plain, format string, args ...any) {
 		head = "  " + plain + " " + lines[0]
 	}
 
-	fmt.Fprintln(Out, truncate(head, width()))
+	// Truncating keeps the line from wrapping so Erase can redraw it; off a
+	// terminal there is nothing to redraw, and cutting would lose the message.
+	if IsTTY() {
+		head = truncate(head, width())
+	}
+
+	fmt.Fprintln(Out, head)
 
 	for _, cont := range lines[1:] {
 		fmt.Fprintln(Out, "    "+cont)
@@ -334,6 +352,8 @@ type Live struct {
 	tty         bool
 	active      bool
 	showElapsed bool
+	lastRecord  time.Time
+	ended       bool
 }
 
 type liveState struct {
@@ -392,6 +412,34 @@ func (l *Live) Progress(cur, max int64, detail ...string) {
 	} else {
 		l.state.detail = ""
 	}
+
+	l.emitRecord(max > 0 && cur >= max)
+}
+
+// emitRecord writes an @@live record for the GUI. Callers hold l.mu. Updates
+// are throttled unless force is set.
+func (l *Live) emitRecord(force bool) {
+	if l.tty || !guiRecords {
+		return
+	}
+
+	if !force && time.Since(l.lastRecord) < 250*time.Millisecond {
+		return
+	}
+
+	l.lastRecord = time.Now()
+
+	msg := l.state.msg
+	if l.state.detail != "" {
+		msg += " " + l.state.detail
+	}
+
+	var cur, max int64
+	if l.state.hasBar {
+		cur, max = l.state.cur, l.state.max
+	}
+
+	fmt.Fprintf(Out, "@@live %d %d %s\n", cur, max, strings.ReplaceAll(msg, "\n", " "))
 }
 
 func (l *Live) setMessage(msg string, clearBar bool) {
@@ -413,6 +461,12 @@ func (l *Live) setMessage(msg string, clearBar bool) {
 
 	st := l.state
 	tty := l.tty
+
+	// A new step (Spin) is sent at once; text updates within a step, which
+	// often carry a byte count, are throttled like progress.
+	if st.msg != prev.msg {
+		l.emitRecord(clearBar)
+	}
 
 	l.mu.Unlock()
 
@@ -452,6 +506,11 @@ func (l *Live) Fail(format string, args ...any) {
 // Stop aborts the live line without printing anything. Idempotent.
 func (l *Live) Stop() {
 	l.mu.Lock()
+	if !l.tty && guiRecords && !l.ended {
+		l.ended = true
+		fmt.Fprintln(Out, "@@live-end")
+	}
+
 	if !l.tty || !l.active {
 		l.mu.Unlock()
 		return

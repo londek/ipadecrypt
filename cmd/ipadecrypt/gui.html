@@ -1,0 +1,627 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ipadecrypt</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f6f4; --panel: #ffffff; --line: #e3e3df; --text: #1d1d1b; --dim: #6b6b66;
+    --accent: #2f6fde; --accent-text: #ffffff; --ok: #1f8a4c; --err: #c8382f; --warn: #a86a00;
+    --console: #fbfbfa; --field: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #1f1f1d; --line: #33332f; --text: #ececea; --dim: #9a9a94;
+      --accent: #5b8ff0; --accent-text: #0d0d0c; --ok: #4cc27f; --err: #ff6b5f; --warn: #e0a640;
+      --console: #191918; --field: #262624;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; align-items: baseline; gap: 12px; padding: 18px 24px 0; }
+  header h1 { font-size: 18px; margin: 0; letter-spacing: -0.01em; }
+  header .ver { color: var(--dim); font-size: 12px; }
+  main { display: grid; grid-template-columns: minmax(340px, 440px) 1fr; gap: 20px; padding: 16px 24px 24px;
+         height: calc(100vh - 46px); }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; height: auto; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  .left { display: flex; flex-direction: column; gap: 14px; overflow: auto; }
+  .status { padding: 12px 14px; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; }
+  .status dt { color: var(--dim); }
+  .status dd { margin: 0; }
+  .pill { display: inline-block; padding: 0 7px; border-radius: 99px; font-size: 12px; border: 1px solid var(--line); }
+  .pill.yes { color: var(--ok); border-color: currentColor; }
+  .pill.no { color: var(--dim); }
+  nav { display: flex; border-bottom: 1px solid var(--line); }
+  nav button { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 0 8px;
+               color: var(--dim); font: inherit; font-weight: 600; cursor: pointer; }
+  nav button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+  section[role="tabpanel"] { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+  section[hidden] { display: none; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 500; }
+  label.check { flex-direction: row; align-items: center; gap: 8px; font-weight: 400; }
+  .hint { color: var(--dim); font-size: 12px; font-weight: 400; }
+  input[type=text], input[type=password], input[type=number], select {
+    font: inherit; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--field); color: var(--text); width: 100%; }
+  input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .row { display: flex; gap: 10px; }
+  .row > * { flex: 1; }
+  details { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  details summary { cursor: pointer; font-weight: 500; font-size: 13px; }
+  details[open] summary { margin-bottom: 10px; }
+  details .opts { display: flex; flex-direction: column; gap: 8px; }
+  button.primary, button.secondary { font: inherit; font-weight: 600; border-radius: 7px; padding: 8px 14px; cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-text); border: 1px solid var(--accent); }
+  button.secondary { background: none; color: var(--text); border: 1px solid var(--line); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  h3 { font-size: 13px; margin: 6px 0 0; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; }
+  .apps { display: flex; flex-direction: column; gap: 6px; }
+  .apps .dev { font-size: 12px; color: var(--dim); margin-top: 4px; }
+  .apps .app { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+               border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; }
+  .apps .app span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .apps .app button { padding: 3px 9px; font-size: 12px; }
+
+  .right { display: flex; flex-direction: column; min-height: 420px; overflow: hidden; }
+  .jobhead { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .jobhead .title { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .state { font-size: 12px; font-weight: 600; }
+  .state.running { color: var(--accent); } .state.ok { color: var(--ok); } .state.err { color: var(--err); }
+  .live { padding: 10px 14px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  .live[hidden] { display: none; }
+  .live .msg { font-size: 13px; display: flex; gap: 8px; align-items: center; }
+  .spinner { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent);
+             border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+  progress { width: 100%; height: 6px; appearance: none; border: 0; border-radius: 3px; background: var(--line); }
+  progress::-webkit-progress-bar { background: var(--line); border-radius: 3px; }
+  progress::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
+  progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
+  .log { flex: 1; overflow: auto; margin: 0; padding: 12px 14px; background: var(--console);
+         font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+  .log .ok { color: var(--ok); } .log .err { color: var(--err); } .log .warn { color: var(--warn); }
+  .log .step { font-weight: 700; } .log .you { color: var(--accent); }
+  .log .empty { color: var(--dim); font-family: inherit; }
+  .prompt { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); align-items: flex-end; }
+  .prompt[hidden] { display: none; }
+  .prompt label { flex: 1; }
+  .result { padding: 10px 14px; border-top: 1px solid var(--line); font-size: 13px; display: flex; gap: 8px; align-items: center; }
+  .result[hidden] { display: none; }
+  .result code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toast { color: var(--err); font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ipadecrypt</h1><span class="ver" id="ver"></span>
+</header>
+<main>
+  <div class="left">
+    <dl class="panel status" id="status" aria-label="Setup status">
+      <dt>Apple ID</dt><dd id="st-email">…</dd>
+      <dt>Credential</dt><dd id="st-cred">…</dd>
+      <dt>Arcade credential</dt><dd id="st-arcade">…</dd>
+      <dt>Device</dt><dd id="st-device">…</dd>
+      <dt>TestFlight</dt><dd id="st-tf">…</dd>
+    </dl>
+
+    <div class="panel">
+      <nav role="tablist">
+        <button role="tab" id="tab-decrypt" aria-controls="p-decrypt" aria-selected="true">Decrypt</button>
+        <button role="tab" id="tab-testflight" aria-controls="p-testflight" aria-selected="false">TestFlight</button>
+        <button role="tab" id="tab-setup" aria-controls="p-setup" aria-selected="false">Setup</button>
+      </nav>
+
+      <section role="tabpanel" id="p-decrypt" aria-labelledby="tab-decrypt">
+        <label>App
+          <input type="text" id="d-target" placeholder="com.example.app, 544007664, App Store URL or /path/to/app.ipa" autocomplete="off" spellcheck="false">
+          <span class="hint">Bundle ID, App Store ID, App Store URL, or a path to a local .ipa on this computer.</span>
+        </label>
+        <label>Output folder
+          <input type="text" id="d-out" spellcheck="false">
+        </label>
+        <details>
+          <summary>Options</summary>
+          <div class="opts">
+            <div class="row">
+              <label>Version ID <input type="text" id="d-extver" placeholder="latest" spellcheck="false"></label>
+              <label>Storefront <input type="text" id="d-sf" placeholder="account default" spellcheck="false"></label>
+            </div>
+            <label>Decrypt on
+              <select id="d-mode">
+                <option value="auto">This computer, falling back to the device</option>
+                <option value="no-on-device">This computer only</option>
+                <option value="on-device">The jailbroken device</option>
+              </select>
+            </label>
+            <label>After an on-device decrypt
+              <select id="d-uninstall">
+                <option value="auto">Remove the app if this run installed it</option>
+                <option value="force">Always remove the app</option>
+                <option value="never">Keep the app on the device</option>
+              </select>
+            </label>
+            <label class="check"><input type="checkbox" id="d-skipappex"> Skip app extensions</label>
+            <label class="check"><input type="checkbox" id="d-keepwatch"> Keep the Watch app</label>
+            <label class="check"><input type="checkbox" id="d-patchdev"> Patch device type for install</label>
+            <label class="check"><input type="checkbox" id="d-extraverify"> Byte-compare against the source</label>
+            <label class="check"><input type="checkbox" id="d-noverify"> Skip verification</label>
+          </div>
+        </details>
+        <div class="actions"><button class="primary run" id="d-run">Decrypt</button></div>
+      </section>
+
+      <section role="tabpanel" id="p-testflight" aria-labelledby="tab-testflight" hidden>
+        <div class="actions">
+          <button class="secondary run" id="tf-apps">List my apps</button>
+          <button class="secondary run" id="tf-signin">Sign in to TestFlight</button>
+        </div>
+        <div class="apps" id="tf-applist"></div>
+        <label>App ID <input type="text" id="tf-id" placeholder="from the list above" spellcheck="false"></label>
+        <label>Version <input type="text" id="tf-ver" placeholder="newest available" spellcheck="false"></label>
+        <label>Output folder <input type="text" id="tf-out" spellcheck="false"></label>
+        <div class="actions">
+          <button class="primary run" id="tf-decrypt">Decrypt</button>
+          <button class="secondary run" id="tf-versions">List versions</button>
+        </div>
+        <h3>Public link</h3>
+        <label>Link or code <input type="text" id="tf-link" placeholder="https://testflight.apple.com/join/…" spellcheck="false"></label>
+        <div class="actions">
+          <button class="secondary run" id="tf-preview">Preview</button>
+          <button class="secondary run" id="tf-accept">Accept invitation</button>
+        </div>
+      </section>
+
+      <section role="tabpanel" id="p-setup" aria-labelledby="tab-setup" hidden>
+        <span class="hint">Setup signs in to the App Store and mints your decryption credential once from a jailbroken device.
+          Passwords and codes are asked for in the output panel as setup needs them.</span>
+        <h3>Jailbroken device</h3>
+        <div class="actions">
+          <button class="secondary" id="s-find">Find devices</button>
+          <span class="hint" id="s-find-status" role="status"></span>
+        </div>
+        <div class="apps" id="s-found"></div>
+        <label>Connection
+          <select id="s-conn">
+            <option value="net">Network (device IP over Wi-Fi)</option>
+            <option value="usb">USB (via iproxy)</option>
+          </select>
+        </label>
+        <div class="row">
+          <label id="s-host-l">Host <input type="text" id="s-host" placeholder="192.168.1.20" spellcheck="false"></label>
+          <label id="s-udid-l" hidden>UDID <input type="text" id="s-udid" placeholder="only if several" spellcheck="false"></label>
+          <label style="flex:.45">Port <input type="number" id="s-port" min="1" max="65535" placeholder="22"></label>
+        </div>
+        <label>SSH user <input type="text" id="s-user" value="mobile" spellcheck="false">
+          <span class="hint">root, or a user that can sudo (mobile on rootless jailbreaks).</span></label>
+        <label>Authentication
+          <select id="s-auth">
+            <option value="password">Password</option>
+            <option value="key">SSH key</option>
+          </select>
+        </label>
+        <label id="s-key-l" hidden>Private key path <input type="text" id="s-key" value="~/.ssh/id_ed25519" spellcheck="false"></label>
+        <label>Credential
+          <select id="s-mint">
+            <option value="missing">Sign in, and mint if not minted yet</option>
+            <option value="remint">Sign in and mint again (regular and Arcade)</option>
+            <option value="arcade">Only the Apple Arcade credential</option>
+          </select>
+          <span class="hint" id="s-mint-hint"></span>
+        </label>
+        <div class="actions"><button class="primary run" id="s-run">Run setup</button></div>
+        <div class="toast" id="s-err" role="alert"></div>
+      </section>
+    </div>
+  </div>
+
+  <div class="panel right">
+    <div class="jobhead">
+      <span class="title" id="j-title">No job yet</span>
+      <span class="state" id="j-state" role="status"></span>
+      <button class="secondary" id="j-cancel" hidden>Cancel</button>
+    </div>
+    <div class="live" id="live" hidden>
+      <div class="msg"><span class="spinner" aria-hidden="true"></span><span id="live-msg"></span></div>
+      <progress id="live-bar" max="1" hidden></progress>
+    </div>
+    <pre class="log" id="log" aria-live="polite"><span class="empty">Output from setup, decrypts and TestFlight appears here.</span></pre>
+    <form class="prompt" id="prompt" hidden>
+      <label><span id="p-label"></span><input type="text" id="p-input" autocomplete="off" spellcheck="false"></label>
+      <button class="primary" type="submit" id="p-send">Send</button>
+    </form>
+    <div class="result" id="result" hidden>
+      <span>Saved to</span><code id="r-path"></code>
+      <button class="secondary" id="r-copy">Copy path</button>
+    </div>
+  </div>
+</main>
+
+<script>
+"use strict";
+const token = new URLSearchParams(location.search).get("token") || "";
+const $ = (id) => document.getElementById(id);
+
+async function api(path, body) {
+  let res;
+  try {
+    res = await fetch(path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "X-Token": token, "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    // The server quit (Ctrl-C, closed terminal): a new launch has a new
+    // port and token, so this page can't reconnect.
+    throw new Error("ipadecrypt gui has stopped. Run `ipadecrypt gui` again and use the new link.");
+  }
+  const data = await res.json().catch(() => null);
+  if (res.status === 403) throw new Error("This link is from an earlier launch. Use the link `ipadecrypt gui` printed.");
+  if (!res.ok) throw new Error((data && data.error) || res.statusText);
+  return data;
+}
+
+// ---- tabs ----
+const tabs = [...document.querySelectorAll('[role="tab"]')];
+for (const t of tabs) t.addEventListener("click", () => {
+  for (const o of tabs) {
+    o.setAttribute("aria-selected", String(o === t));
+    $(o.getAttribute("aria-controls")).hidden = o !== t;
+  }
+});
+
+// ---- status ----
+function pill(yes, text) { return `<span class="pill ${yes ? "yes" : "no"}">${esc(text)}</span>`; }
+function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
+
+async function loadStatus(fillForms) {
+  const st = await api("/api/status");
+  $("ver").textContent = st.version;
+  $("st-email").innerHTML = st.signedIn ? esc(st.email) : pill(false, "not signed in");
+  $("st-cred").innerHTML = pill(st.credential, st.credential ? "minted" : "missing");
+  $("st-arcade").innerHTML = pill(st.arcadeCredential, st.arcadeCredential ? "minted" : "missing");
+  const d = st.device;
+  $("st-device").innerHTML = d.configured
+    ? esc(`${d.user || "?"}@${d.usb ? "usb" : d.host}:${d.port}`) : pill(false, "not set up");
+  $("st-tf").innerHTML = pill(st.testFlight, st.testFlight ? "signed in" : "not signed in");
+  if (fillForms) {
+    if (!$("d-out").value) $("d-out").value = st.cwd;
+    if (!$("tf-out").value) $("tf-out").value = st.cwd;
+    if (d.configured) {
+      $("s-conn").value = d.usb ? "usb" : "net";
+      $("s-host").value = d.host || "";
+      $("s-udid").value = d.udid || "";
+      $("s-port").value = d.port || "";
+      $("s-user").value = d.user || "mobile";
+      if (d.authKind) $("s-auth").value = d.authKind;
+      if (d.keyPath) $("s-key").value = d.keyPath;
+    }
+    if (!st.signedIn) tabs[2].click();
+    // Once the regular credential exists, the only mint left is Arcade's.
+    if (st.credential && !st.arcadeCredential) $("s-mint").value = "arcade";
+    syncSetup();
+  }
+}
+
+function syncSetup() {
+  const usb = $("s-conn").value === "usb";
+  $("s-host-l").hidden = usb;
+  $("s-udid-l").hidden = !usb;
+  $("s-port").placeholder = usb ? "2222" : "22";
+  $("s-key-l").hidden = $("s-auth").value !== "key";
+  const arcade = $("s-mint").value === "arcade";
+  $("s-run").textContent = arcade ? "Mint Arcade credential" : "Run setup";
+  $("s-mint-hint").textContent = arcade
+    ? "Needs an Apple Arcade app from this Apple ID installed on the device. Skips the App Store sign-in."
+    : "";
+}
+for (const id of ["s-conn", "s-auth", "s-mint"]) $(id).addEventListener("change", syncSetup);
+
+// ---- device discovery ----
+function foundRow(label, detail, tag, onUse) {
+  const row = document.createElement("div");
+  row.className = "app";
+  const text = document.createElement("span");
+  text.textContent = label + (detail ? "  ·  " + detail : "");
+  text.title = text.textContent;
+  row.append(text);
+  if (tag) {
+    const pill = document.createElement("span");
+    pill.className = "pill yes";
+    pill.textContent = tag;
+    row.append(pill);
+  }
+  const use = document.createElement("button");
+  use.className = "secondary";
+  use.type = "button";
+  use.textContent = "Use";
+  use.addEventListener("click", onUse);
+  row.append(use);
+  return row;
+}
+
+function foundHeading(text) {
+  const h = document.createElement("div");
+  h.className = "dev";
+  h.textContent = text;
+  return h;
+}
+
+$("s-find").addEventListener("click", async () => {
+  const btn = $("s-find"), list = $("s-found"), status = $("s-find-status");
+  btn.disabled = true;
+  list.textContent = "";
+  status.textContent = "Scanning USB and the local network…";
+  try {
+    const r = await api("/api/devices");
+    status.textContent = r.subnets && r.subnets.length ? `Scanned ${r.subnets.join(", ")} for SSH on port ${r.port}.` : "No local network to scan.";
+
+    list.append(foundHeading("Network: SSH servers (the jailbroken device is one of these)"));
+    if (!r.network.length) list.append(foundHeading("None answered. Is the device awake, on this Wi-Fi, with OpenSSH installed?"));
+    for (const h of r.network) {
+      list.append(foundRow(h.addr + (h.name ? ` (${h.name})` : ""), h.banner, h.yours ? "your device" : "", () => {
+        $("s-conn").value = "net";
+        $("s-host").value = h.addr;
+        syncSetup();
+        $("s-host").focus();
+      }));
+    }
+
+    list.append(foundHeading("USB: attached iOS devices (not all accept SSH)"));
+    if (r.usbError) list.append(foundHeading(r.usbError));
+    else if (!r.usb.length) list.append(foundHeading("None attached."));
+    for (const u of r.usb) {
+      const detail = [u.model, u.osVersion && "iOS " + u.osVersion].filter(Boolean).join(", ");
+      list.append(foundRow(u.name || u.udid, detail, "", () => {
+        $("s-conn").value = "usb";
+        $("s-udid").value = u.udid;
+        syncSetup();
+        $("s-udid").focus();
+      }));
+    }
+  } catch (err) {
+    status.textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ---- job console ----
+let next = 0, pending = "", running = false, cancelled = false, lastStatus = "", savedPath = "", polling = false, promptMasked = false, promptLabel = "";
+const log = $("log");
+
+function logLine(text, cls) {
+  if (log.querySelector(".empty")) log.textContent = "";
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  const span = document.createElement("span");
+  if (cls) span.className = cls;
+  span.textContent = text + "\n";
+  log.appendChild(span);
+  if (atBottom) log.scrollTop = log.scrollHeight;
+}
+
+function classify(line) {
+  const t = line.trim();
+  if (t.startsWith("[ok]")) return "ok";
+  if (t.startsWith("[err]")) return "err";
+  if (t.startsWith("[warn]")) return "warn";
+  if (t.startsWith("== ")) return "step";
+  return "";
+}
+
+// A prompt is written without a trailing newline: "  ▸ label: " or
+// "  ▸ message (press Enter) ".
+const promptRe = /▸ (.*?)(?:: | \(press Enter\) )$/;
+
+function consume(chunk) {
+  pending += chunk;
+  const lines = pending.split("\n");
+  pending = lines.pop();
+  for (const line of lines) {
+    if (line === "@@live-end") { $("live").hidden = true; continue; }
+    const m = line.match(/^@@live (\d+) (\d+) (.*)$/);
+    if (m) { showLive(m[3], +m[1], +m[2]); continue; }
+    const cls = classify(line);
+    if (cls === "ok" || cls === "err") lastStatus = cls;
+    logLine(line, cls);
+    const out = line.match(/output: (.+\.ipa)$/) || line.match(/→ (\/.+\.ipa|[A-Za-z]:\\.+\.ipa)\)?$/);
+    if (out) { savedPath = out[1]; $("r-path").textContent = savedPath; $("result").hidden = false; }
+  }
+  const p = pending.match(promptRe);
+  if (p) {
+    pending = "";
+    showPrompt(p[1], p[0].endsWith("(press Enter) "));
+  }
+}
+
+function showLive(msg, cur, max) {
+  $("live").hidden = false;
+  $("live-msg").textContent = msg;
+  const bar = $("live-bar");
+  bar.hidden = max <= 0;
+  if (max > 0) { bar.max = max; bar.value = cur; }
+}
+
+function showPrompt(label, enterOnly) {
+  $("live").hidden = true;
+  promptLabel = label;
+  promptMasked = /password|passphrase/i.test(label);
+  $("p-label").textContent = label;
+  const input = $("p-input");
+  input.type = promptMasked ? "password" : "text";
+  input.value = "";
+  input.hidden = enterOnly;
+  $("p-send").textContent = enterOnly ? "Continue" : "Send";
+  $("prompt").hidden = false;
+  (enterOnly ? $("p-send") : input).focus();
+}
+
+$("prompt").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = $("p-input").hidden ? "" : $("p-input").value;
+  $("prompt").hidden = true;
+  logLine(`▸ ${promptLabel}: ${promptMasked ? (text ? "••••••" : "") : text}`, "you");
+  try { await api("/api/job/input", { text }); } catch (err) { logLine(`[err] ${err.message}`, "err"); }
+});
+
+function setRunning(on) {
+  running = on;
+  for (const b of document.querySelectorAll("button.run")) b.disabled = on;
+  $("j-cancel").hidden = !on;
+  if (on) $("j-cancel").textContent = "Cancel";
+}
+
+async function poll() {
+  if (polling) return;
+  polling = true;
+  try {
+    for (;;) {
+      const j = await api(`/api/job?since=${next}`);
+      if (!j) break;
+      if (j.output) consume(j.output);
+      next = j.next;
+      $("j-title").textContent = j.title;
+      if (!j.running) {
+        if (pending) { logLine(pending, classify(pending)); pending = ""; }
+        $("live").hidden = true;
+        $("prompt").hidden = true;
+        // Commands report errors in their output, not the exit code, and a
+        // decrypt can recover from one (device fallback): judge by the saved
+        // file, else by the last [ok]/[err] line.
+        const failed = j.exitCode !== 0 || (!savedPath && lastStatus === "err");
+        $("j-state").textContent = cancelled ? "Cancelled" : failed ? "Failed" : "Done";
+        $("j-state").className = "state " + (failed ? "err" : "ok");
+        setRunning(false);
+        onJobDone(j.title, failed);
+        loadStatus(false).catch(() => {});
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  } catch (err) {
+    logLine(`[err] lost connection to ipadecrypt: ${err.message}`, "err");
+    setRunning(false);
+  } finally {
+    polling = false;
+  }
+}
+
+async function start(req, before) {
+  try {
+    if (before) await before();
+    const r = await api("/api/job", req);
+    next = 0; pending = ""; cancelled = false; lastStatus = ""; savedPath = "";
+    log.textContent = "";
+    $("result").hidden = true;
+    $("live").hidden = true;
+    $("j-title").textContent = r.title;
+    $("j-state").textContent = "Running";
+    $("j-state").className = "state running";
+    setRunning(true);
+    poll();
+  } catch (err) {
+    $("j-state").textContent = err.message;
+    $("j-state").className = "state err";
+    return err;
+  }
+}
+
+$("j-cancel").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/job/cancel", {});
+    cancelled = true;
+    $("j-state").textContent = r.forced ? "Stopping" : "Cancelling";
+    $("j-cancel").textContent = "Force stop";
+  } catch (e) { logLine(`[err] ${e.message}`, "err"); }
+});
+$("r-copy").addEventListener("click", () => navigator.clipboard.writeText($("r-path").textContent));
+
+// ---- actions ----
+$("d-run").addEventListener("click", () => start({
+  kind: "decrypt",
+  target: $("d-target").value,
+  outputDir: $("d-out").value,
+  externalVersionId: $("d-extver").value,
+  storefront: $("d-sf").value,
+  mode: $("d-mode").value,
+  uninstall: $("d-uninstall").value,
+  skipAppex: $("d-skipappex").checked,
+  keepWatch: $("d-keepwatch").checked,
+  patchDeviceType: $("d-patchdev").checked,
+  extraVerify: $("d-extraverify").checked,
+  noVerify: $("d-noverify").checked,
+}));
+$("d-target").addEventListener("keydown", (e) => { if (e.key === "Enter" && !running) $("d-run").click(); });
+
+$("s-run").addEventListener("click", async () => {
+  $("s-err").textContent = "";
+  const saveDevice = () => api("/api/device", {
+    usb: $("s-conn").value === "usb",
+    host: $("s-host").value,
+    udid: $("s-udid").value,
+    port: +$("s-port").value || 0,
+    user: $("s-user").value,
+    authKind: $("s-auth").value,
+    keyPath: $("s-key").value,
+  });
+  const err = await start({ kind: "bootstrap", mint: $("s-mint").value }, saveDevice);
+  if (err) $("s-err").textContent = err.message;
+});
+
+$("tf-apps").addEventListener("click", () => start({ kind: "testflight-apps" }));
+$("tf-signin").addEventListener("click", () => start({ kind: "testflight-bootstrap" }));
+$("tf-versions").addEventListener("click", () => start({ kind: "testflight-versions", target: $("tf-id").value }));
+$("tf-decrypt").addEventListener("click", () => start({
+  kind: "testflight-decrypt", target: $("tf-id").value, version: $("tf-ver").value, outputDir: $("tf-out").value,
+}));
+$("tf-preview").addEventListener("click", () => start({ kind: "testflight-link", target: $("tf-link").value }));
+$("tf-accept").addEventListener("click", () => start({ kind: "testflight-link", target: $("tf-link").value, accept: true }));
+
+// Turn the "testflight apps" listing (developer headings, "• Name (id)"
+// items) into rows that fill in the app ID.
+function onJobDone(title, failed) {
+  if (title !== "TestFlight apps" || failed) return;
+  const list = $("tf-applist");
+  list.textContent = "";
+  for (const span of log.children) {
+    const line = span.textContent.replace(/\n$/, "");
+    const item = line.match(/^ {4}• (.+) \((\d+)\)$/);
+    if (item) {
+      const row = document.createElement("div");
+      row.className = "app";
+      const name = document.createElement("span");
+      name.textContent = item[1];
+      const pick = document.createElement("button");
+      pick.className = "secondary";
+      pick.textContent = "Select";
+      pick.addEventListener("click", () => { $("tf-id").value = item[2]; $("tf-id").focus(); });
+      row.append(name, pick);
+      list.append(row);
+    } else if (/^ {2}\S/.test(line) && !/^\s*\[/.test(line)) {
+      const dev = document.createElement("div");
+      dev.className = "dev";
+      dev.textContent = line.trim();
+      list.append(dev);
+    }
+  }
+}
+
+// ---- boot ----
+loadStatus(true).catch((e) => { $("j-state").textContent = e.message; $("j-state").className = "state err"; });
+api("/api/job").then((j) => {
+  if (!j) return;
+  log.textContent = "";
+  $("j-title").textContent = j.title;
+  if (j.running) { $("j-state").textContent = "Running"; $("j-state").className = "state running"; setRunning(true); }
+  poll();
+}).catch(() => {});
+</script>
+</body>
+</html>

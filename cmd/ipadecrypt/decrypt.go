@@ -410,7 +410,7 @@ func attemptOfflineDecrypt(encPath string, credentials fairplay.Credentials, out
 	if err != nil {
 		if errors.Is(err, fairplay.ErrNoArcadeCredential) {
 			live.Fail("offline decrypt failed: %v", err)
-			tui.Info("install any Apple Arcade app from this Apple ID on your device and re-run `ipadecrypt bootstrap --remint` to mint it")
+			tui.Info("install any Apple Arcade app from this Apple ID on your device and run `ipadecrypt bootstrap --arcade` to mint it")
 
 			return offlineNeedsDevice
 		}
