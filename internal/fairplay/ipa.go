@@ -33,11 +33,12 @@ type Summary struct {
 // Decrypt reads the encrypted IPA at srcIPA, decrypts every FairPlay-protected
 // binary it can (main app, frameworks, extensions) using the account
 // credential matching each license, and writes a decrypted IPA to dst. Fat
-// binaries come out thinned to one slice (see armEncryptionInfo). SC_Info
+// binaries come out thinned to one slice (see armEncryptionInfo) unless
+// allSlices is set, which decrypts every ARM slice and keeps the fat layout. SC_Info
 // and iTunesMetadata are stripped from the output, and Watch apps too unless
 // keepWatch is set (see pipeline.Assemble); stripped Watch binaries are not
 // decrypted. With skipAppex, .appex binaries are left out of the decrypt plan.
-func Decrypt(srcIPA string, dst io.Writer, credentials Credentials, skipAppex, keepWatch bool) (Summary, error) {
+func Decrypt(srcIPA string, dst io.Writer, credentials Credentials, skipAppex, keepWatch, allSlices bool) (Summary, error) {
 	if len(credentials.Standard) != CredentialSize || (credentials.Arcade != nil && len(credentials.Arcade) != CredentialSize) {
 		return Summary{}, errors.New("credential must contain exactly 16 bytes")
 	}
@@ -84,7 +85,7 @@ func Decrypt(srcIPA string, dst io.Writer, credentials Credentials, skipAppex, k
 			return Summary{}, err
 		}
 
-		if _, err := armEncryptionInfo(source); err != nil {
+		if _, err := armEncryptionInfo(source, allSlices); err != nil {
 			if errors.Is(err, errNotEncrypted) {
 				continue
 			}
@@ -121,7 +122,7 @@ func Decrypt(srcIPA string, dst io.Writer, credentials Credentials, skipAppex, k
 			credential = credentials.Arcade
 		}
 
-		result, pages, err := decryptBinary(source, sinf, supf, credential)
+		result, pages, err := decryptBinary(source, sinf, supf, credential, allSlices)
 		if err != nil {
 			if errors.Is(err, errNotEncrypted) {
 				continue

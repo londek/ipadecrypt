@@ -41,6 +41,7 @@ var (
 	decryptExtraVerify    bool
 	decryptSkipAppex      bool
 	decryptKeepWatch      bool
+	decryptAllSlices      bool
 	decryptVerbose        bool
 	decryptOnDevice       bool
 	decryptNoOnDevice     bool
@@ -101,6 +102,7 @@ func main() {
 	decrypt.Flags().BoolVar(&decryptExtraVerify, "extra-verify", false, "also byte-compare every output Mach-O against its source counterpart (outside the encrypted region) to catch decrypt corruption")
 	decrypt.Flags().BoolVar(&decryptSkipAppex, "skip-appex", false, "skip app extensions (*.appex); they stay encrypted in the output IPA")
 	decrypt.Flags().BoolVar(&decryptKeepWatch, "keep-watch", false, "keep and decrypt the Watch app instead of removing it from the output IPA (offline decryption only)")
+	decrypt.Flags().BoolVar(&decryptAllSlices, "all-slices", false, "decrypt every ARM slice of fat binaries and keep them fat, instead of thinning each binary to one slice (offline decryption only)")
 	decrypt.Flags().BoolVarP(&decryptVerbose, "verbose", "v", false, "print extra detail (e.g. the output path) during decryption")
 	decrypt.Flags().BoolVar(&decryptOnDevice, "on-device", false, "decrypt on the jailbroken device instead of offline")
 	decrypt.Flags().BoolVar(&decryptNoOnDevice, "no-on-device", false, "never fall back to the device; fail if offline decryption can't fully decrypt the app")
@@ -157,6 +159,7 @@ func main() {
 	testFlightDecrypt.Flags().BoolVar(&decryptExtraVerify, "extra-verify", false, "also byte-compare every output Mach-O against its source counterpart")
 	testFlightDecrypt.Flags().BoolVar(&decryptSkipAppex, "skip-appex", false, "skip app extensions (*.appex); they stay encrypted in the output IPA")
 	testFlightDecrypt.Flags().BoolVar(&decryptKeepWatch, "keep-watch", false, "keep and decrypt the Watch app instead of removing it")
+	testFlightDecrypt.Flags().BoolVar(&decryptAllSlices, "all-slices", false, "decrypt every ARM slice of fat binaries and keep them fat, instead of thinning each binary to one slice")
 	testFlightDecrypt.Flags().BoolVarP(&decryptVerbose, "verbose", "v", false, "print the output path during decryption")
 	testFlight.AddCommand(testFlightDecrypt)
 

@@ -41,8 +41,9 @@ func (r VerifyResult) OK() bool {
 // corruption. When skipAppex is true, entries under Payload/<App>.app
 // /PlugIns/ are ignored - decryption left them encrypted on purpose.
 //
-// A decrypted binary comes out thin - fat siblings are dropped - so each
-// such output entry maps to one specific slice of a (possibly fat) source.
+// A decrypted binary comes out thin - fat siblings are dropped - unless
+// --all-slices kept it fat, so an output entry maps either to one specific
+// slice of a (possibly fat) source or, when fat, slice-for-slice to it.
 func Verify(outputIPA, sourceIPA string, skipAppex bool) (VerifyResult, error) {
 	var res VerifyResult
 
@@ -192,26 +193,91 @@ func readMachO(f *zip.File) ([]byte, bool, error) {
 
 // compareMachOSlice returns "" when the output is consistent with the
 // source. Two cases:
-//   - Output fat → nothing decrypted it; must match source verbatim.
+//   - Output fat → decrypted in place (--all-slices) or untouched; each slice
+//     is compared against the source slice at the same position, and
+//     everything outside the slices (fat header, padding) must be verbatim.
 //   - Output thin → a decrypted slice whose fat siblings were dropped (or a
 //     thin passthrough); pick the matching cputype slice in source, which
 //     must be equal everywhere except the cryptid word (zeroed) and the
 //     crypt bytes (plaintext).
 func compareMachOSlice(outData, srcData []byte) string {
-	srcSlice := srcData
+	if macho.IsFat(outData) {
+		return compareFatSlices(outData, srcData)
+	}
 
-	if !macho.IsFat(outData) {
-		outSlices, err := macho.FatSlices(outData)
-		if err != nil {
-			return "parse output: " + err.Error()
+	outSlices, err := macho.FatSlices(outData)
+	if err != nil {
+		return "parse output: " + err.Error()
+	}
+
+	srcSlice, err := macho.PickSlice(srcData, outSlices[0].Cpu, outSlices[0].Sub)
+	if err != nil {
+		return "match source slice: " + err.Error()
+	}
+
+	return compareThinSlice(outData, srcSlice)
+}
+
+// compareFatSlices compares a fat output against its fat source slice by
+// slice. Slices the decryptor left alone must be byte-equal; decrypted ones
+// follow compareThinSlice.
+func compareFatSlices(outData, srcData []byte) string {
+	if len(outData) != len(srcData) {
+		return fmt.Sprintf("size differs: output=%d source=%d", len(outData), len(srcData))
+	}
+
+	outSlices, err := macho.FatSlices(outData)
+	if err != nil {
+		return "parse output: " + err.Error()
+	}
+
+	srcSlices, err := macho.FatSlices(srcData)
+	if err != nil {
+		return "parse source: " + err.Error()
+	}
+
+	if len(outSlices) != len(srcSlices) {
+		return "fat architecture count differs from source"
+	}
+
+	// Blank the slices in copies of both files; what remains (fat header,
+	// alignment padding) must be identical.
+	outRest := bytes.Clone(outData)
+	srcRest := bytes.Clone(srcData)
+
+	for i, os := range outSlices {
+		ss := srcSlices[i]
+
+		if os.Cpu != ss.Cpu || os.Sub != ss.Sub || os.Offset != ss.Offset || os.Size != ss.Size {
+			return "fat architecture table differs from source"
 		}
 
-		srcSlice, err = macho.PickSlice(srcData, outSlices[0].Cpu, outSlices[0].Sub)
-		if err != nil {
-			return "match source slice: " + err.Error()
+		if os.Offset+os.Size > uint64(len(outData)) {
+			return "fat slice exceeds file"
+		}
+
+		clear(outRest[os.Offset : os.Offset+os.Size])
+		clear(srcRest[ss.Offset : ss.Offset+ss.Size])
+	}
+
+	if !bytes.Equal(outRest, srcRest) {
+		return "fat header or padding differs from source"
+	}
+
+	for i, os := range outSlices {
+		ss := srcSlices[i]
+
+		if reason := compareThinSlice(outData[os.Offset:os.Offset+os.Size], srcData[ss.Offset:ss.Offset+ss.Size]); reason != "" {
+			return fmt.Sprintf("slice cputype=0x%x cpusubtype=0x%x: %s", os.Cpu, os.Sub, reason)
 		}
 	}
 
+	return ""
+}
+
+// compareThinSlice compares one decrypted (or passthrough) thin slice
+// against its source slice.
+func compareThinSlice(outData, srcSlice []byte) string {
 	if len(outData) != len(srcSlice) {
 		return fmt.Sprintf("size differs: output=%d source=%d", len(outData), len(srcSlice))
 	}

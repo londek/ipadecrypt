@@ -72,12 +72,12 @@ type armSlice struct {
 }
 
 // armEncryptionInfo parses the Mach-O header(s) and returns the encrypted
-// region of the slice the output is thinned to: the plain arm64 slice, else
-// arm64e, else arm64_32, else 32-bit ARM (armv7 when there are several). It
-// mirrors core.py arm_encryption_infos, which decrypts every ARM slice in
-// place instead. errNotEncrypted reports a slice with no active encryption
-// command.
-func armEncryptionInfo(data []byte) (machoInfo, error) {
+// regions to decrypt. With allSlices it returns every encrypted ARM slice
+// (like core.py arm_encryption_infos); otherwise just one: the plain arm64
+// slice, else arm64e, else arm64_32, else 32-bit ARM (armv7 when there are
+// several), which is the slice a thinned output keeps. errNotEncrypted
+// reports that no considered slice has an active encryption command.
+func armEncryptionInfo(data []byte, allSlices bool) ([]machoInfo, error) {
 	var plain, arm64e, arm6432, arm32 []armSlice
 
 	addSlice := func(cpu, sub uint32, base, size int) {
@@ -99,7 +99,7 @@ func armEncryptionInfo(data []byte) (machoInfo, error) {
 	case len(data) >= 4 && data[0] == 0xca && data[1] == 0xfe && data[2] == 0xba && data[3] == 0xbe:
 		count := int(binary.BigEndian.Uint32(data[4:]))
 		if count <= 0 || count > 16 || 8+count*20 > len(data) {
-			return machoInfo{}, errors.New("invalid FAT32 architecture table")
+			return nil, errors.New("invalid FAT32 architecture table")
 		}
 
 		for i := range count {
@@ -110,7 +110,7 @@ func armEncryptionInfo(data []byte) (machoInfo, error) {
 	case len(data) >= 4 && data[0] == 0xca && data[1] == 0xfe && data[2] == 0xba && data[3] == 0xbf:
 		count := int(binary.BigEndian.Uint32(data[4:]))
 		if count <= 0 || count > 16 || 8+count*32 > len(data) {
-			return machoInfo{}, errors.New("invalid FAT64 architecture table")
+			return nil, errors.New("invalid FAT64 architecture table")
 		}
 
 		for i := range count {
@@ -121,128 +121,148 @@ func armEncryptionInfo(data []byte) (machoInfo, error) {
 	case len(data) >= 28 && (data[0] == 0xce || data[0] == 0xcf) && data[1] == 0xfa && data[2] == 0xed && data[3] == 0xfe:
 		addSlice(binary.LittleEndian.Uint32(data[4:]), binary.LittleEndian.Uint32(data[8:]), 0, len(data))
 	default:
-		return machoInfo{}, errors.New("not a supported ARM Mach-O")
+		return nil, errors.New("not a supported ARM Mach-O")
 	}
 
 	var slices []armSlice
 
-	for _, group := range [][]armSlice{plain, arm64e, arm6432, arm32} {
-		if len(group) > 0 {
-			slices = group
-			break
+	if allSlices {
+		slices = append(slices, plain...)
+		slices = append(slices, arm64e...)
+		slices = append(slices, arm6432...)
+		slices = append(slices, arm32...)
+
+		if len(slices) == 0 {
+			return nil, errors.New("no supported ARM slices found")
 		}
-	}
-
-	// Fat 32-bit apps pair armv7 with armv7s or armv6; armv7 runs on every
-	// device that runs either.
-	if len(slices) > 1 && slices[0].cpu == cpuTypeARM {
-		var armv7 []armSlice
-
-		for _, s := range slices {
-			if s.subtype&cpuSubtypeMask == cpuSubtypeARMV7 {
-				armv7 = append(armv7, s)
+	} else {
+		for _, group := range [][]armSlice{plain, arm64e, arm6432, arm32} {
+			if len(group) > 0 {
+				slices = group
+				break
 			}
 		}
 
-		slices = armv7
-	}
+		// Fat 32-bit apps pair armv7 with armv7s or armv6; armv7 runs on every
+		// device that runs either.
+		if len(slices) > 1 && slices[0].cpu == cpuTypeARM {
+			var armv7 []armSlice
 
-	if len(slices) != 1 {
-		return machoInfo{}, fmt.Errorf("expected one ARM slice to decrypt, found %d", len(slices))
-	}
-
-	chosen := slices[0]
-	base, sliceSize := chosen.base, chosen.size
-
-	// arm64_32 uses the 32-bit header and load command, like 32-bit ARM.
-	is64 := chosen.cpu == cpuTypeARM64
-
-	var (
-		headerSize = 28
-		encCmd     = uint32(lcEncryptionInfo)
-		wantMagic  = uint32(machoMagicLE)
-	)
-
-	if is64 {
-		headerSize, encCmd, wantMagic = 32, lcEncryptionInfo64, machoMagic64LE
-	}
-
-	if base+sliceSize > len(data) || base+headerSize > len(data) {
-		return machoInfo{}, errors.New("Mach-O slice exceeds file")
-	}
-
-	magic := binary.LittleEndian.Uint32(data[base:])
-	cpu := binary.LittleEndian.Uint32(data[base+4:])
-	ncmds := int(binary.LittleEndian.Uint32(data[base+16:]))
-	sizeofcmds := int(binary.LittleEndian.Uint32(data[base+20:]))
-
-	if magic != wantMagic || cpu != chosen.cpu || ncmds > 1000 {
-		return machoInfo{}, errors.New("invalid Mach-O slice header")
-	}
-
-	pos := base + headerSize
-
-	commandsEnd := pos + sizeofcmds
-	if commandsEnd > base+sliceSize {
-		return machoInfo{}, errors.New("load commands exceed Mach-O slice")
-	}
-
-	var (
-		cryptOff, cryptSize, cryptid, cryptidOffset int
-		found                                       int
-	)
-
-	for range ncmds {
-		if pos+8 > commandsEnd {
-			return machoInfo{}, errors.New("truncated load command")
-		}
-
-		cmd := binary.LittleEndian.Uint32(data[pos:])
-
-		size := int(binary.LittleEndian.Uint32(data[pos+4:]))
-		if size < 8 || pos+size > commandsEnd {
-			return machoInfo{}, errors.New("invalid load command")
-		}
-
-		if cmd == encCmd {
-			if size < 20 {
-				return machoInfo{}, errors.New("short encryption info command")
+			for _, s := range slices {
+				if s.subtype&cpuSubtypeMask == cpuSubtypeARMV7 {
+					armv7 = append(armv7, s)
+				}
 			}
 
-			cryptOff = int(binary.LittleEndian.Uint32(data[pos+8:]))
-			cryptSize = int(binary.LittleEndian.Uint32(data[pos+12:]))
-			cryptid = int(binary.LittleEndian.Uint32(data[pos+16:]))
-			cryptidOffset = pos + 16
-			found++
+			slices = armv7
 		}
 
-		pos += size
+		if len(slices) != 1 {
+			return nil, fmt.Errorf("expected one ARM slice to decrypt, found %d", len(slices))
+		}
 	}
 
-	if pos != commandsEnd {
-		return machoInfo{}, errors.New("load command sizes do not match Mach-O header")
+	var infos []machoInfo
+
+	for _, chosen := range slices {
+		base, sliceSize := chosen.base, chosen.size
+
+		// arm64_32 uses the 32-bit header and load command, like 32-bit ARM.
+		is64 := chosen.cpu == cpuTypeARM64
+
+		var (
+			headerSize = 28
+			encCmd     = uint32(lcEncryptionInfo)
+			wantMagic  = uint32(machoMagicLE)
+		)
+
+		if is64 {
+			headerSize, encCmd, wantMagic = 32, lcEncryptionInfo64, machoMagic64LE
+		}
+
+		if base+sliceSize > len(data) || base+headerSize > len(data) {
+			return nil, errors.New("Mach-O slice exceeds file")
+		}
+
+		magic := binary.LittleEndian.Uint32(data[base:])
+		cpu := binary.LittleEndian.Uint32(data[base+4:])
+		ncmds := int(binary.LittleEndian.Uint32(data[base+16:]))
+		sizeofcmds := int(binary.LittleEndian.Uint32(data[base+20:]))
+
+		if magic != wantMagic || cpu != chosen.cpu || ncmds > 1000 {
+			return nil, errors.New("invalid Mach-O slice header")
+		}
+
+		pos := base + headerSize
+
+		commandsEnd := pos + sizeofcmds
+		if commandsEnd > base+sliceSize {
+			return nil, errors.New("load commands exceed Mach-O slice")
+		}
+
+		var (
+			cryptOff, cryptSize, cryptid, cryptidOffset int
+			found                                       int
+		)
+
+		for range ncmds {
+			if pos+8 > commandsEnd {
+				return nil, errors.New("truncated load command")
+			}
+
+			cmd := binary.LittleEndian.Uint32(data[pos:])
+
+			size := int(binary.LittleEndian.Uint32(data[pos+4:]))
+			if size < 8 || pos+size > commandsEnd {
+				return nil, errors.New("invalid load command")
+			}
+
+			if cmd == encCmd {
+				if size < 20 {
+					return nil, errors.New("short encryption info command")
+				}
+
+				cryptOff = int(binary.LittleEndian.Uint32(data[pos+8:]))
+				cryptSize = int(binary.LittleEndian.Uint32(data[pos+12:]))
+				cryptid = int(binary.LittleEndian.Uint32(data[pos+16:]))
+				cryptidOffset = pos + 16
+				found++
+			}
+
+			pos += size
+		}
+
+		if pos != commandsEnd {
+			return nil, errors.New("load command sizes do not match Mach-O header")
+		}
+
+		if found == 0 || (found == 1 && cryptid == 0) {
+			continue
+		}
+
+		if found != 1 {
+			return nil, fmt.Errorf("expected one encryption command, found %d", found)
+		}
+
+		if cryptid != 1 || cryptSize == 0 || cryptSize%pageSize != 0 {
+			return nil, fmt.Errorf("unsupported cryptid/size: %d, %d", cryptid, cryptSize)
+		}
+
+		if cryptOff+cryptSize > sliceSize || cryptidOffset >= base+cryptOff {
+			return nil, errors.New("invalid encrypted region bounds")
+		}
+
+		infos = append(infos, machoInfo{
+			base: base, size: sliceSize, cpu: chosen.cpu, subtype: chosen.subtype,
+			cryptOff: cryptOff, cryptSize: cryptSize, cryptidOffset: cryptidOffset,
+		})
 	}
 
-	if found == 0 || (found == 1 && cryptid == 0) {
-		return machoInfo{}, errNotEncrypted
+	if len(infos) == 0 {
+		return nil, errNotEncrypted
 	}
 
-	if found != 1 {
-		return machoInfo{}, fmt.Errorf("expected one encryption command, found %d", found)
-	}
-
-	if cryptid != 1 || cryptSize == 0 || cryptSize%pageSize != 0 {
-		return machoInfo{}, fmt.Errorf("unsupported cryptid/size: %d, %d", cryptid, cryptSize)
-	}
-
-	if cryptOff+cryptSize > sliceSize || cryptidOffset >= base+cryptOff {
-		return machoInfo{}, errors.New("invalid encrypted region bounds")
-	}
-
-	return machoInfo{
-		base: base, size: sliceSize, cpu: chosen.cpu, subtype: chosen.subtype,
-		cryptOff: cryptOff, cryptSize: cryptSize, cryptidOffset: cryptidOffset,
-	}, nil
+	return infos, nil
 }
 
 // errNotEncrypted reports a slice that has no encryption command or whose
@@ -576,29 +596,18 @@ func xor16(a [16]byte, b [16]byte) [16]byte {
 	return out
 }
 
-// decryptBinary decrypts every encrypted page of one slice of a Mach-O and
-// clears cryptid. supf holds either a SUPF (.supf/.v5.supf) or a SUPP
-// (.supp/.v4.supp). Mirrors core.py decrypt_binary, except that a fat binary
-// is thinned to that one slice (see armEncryptionInfo): the others are
-// dropped like the on-device helper does. Returns the decrypted thin Mach-O
-// and the number of pages processed; errNotEncrypted if the slice is not
-// encrypted.
-func decryptBinary(source, sinf, supf, credential []byte) ([]byte, int, error) {
-	info, err := armEncryptionInfo(source)
+// decryptBinary decrypts every encrypted page of a Mach-O and clears cryptid.
+// supf holds either a SUPF (.supf/.v5.supf) or a SUPP (.supp/.v4.supp).
+// Mirrors core.py decrypt_binary. By default a fat binary is thinned to one
+// slice (see armEncryptionInfo): the others are dropped like the on-device
+// helper does. With allSlices, every encrypted ARM slice is decrypted in
+// place and the output keeps the input's layout, fat header included.
+// Returns the decrypted Mach-O and the number of pages processed;
+// errNotEncrypted if nothing is encrypted.
+func decryptBinary(source, sinf, supf, credential []byte, allSlices bool) ([]byte, int, error) {
+	infos, err := armEncryptionInfo(source, allSlices)
 	if err != nil {
 		return nil, 0, err
-	}
-
-	pageCount := info.cryptSize / pageSize
-	firstPage := (info.base + info.cryptOff) / pageSize
-	pclass := len(supf) > 0 && (supf[0] == 1 || supf[0] == 4)
-
-	recordStart := 0
-	if !pclass {
-		recordStart, err = armSupfRecordOffset(supf, pageCount, info.cpu, info.subtype)
-		if err != nil {
-			return nil, 0, err
-		}
 	}
 
 	work, err := deriveWork16(credential, sinf)
@@ -611,46 +620,80 @@ func decryptBinary(source, sinf, supf, credential []byte) ([]byte, int, error) {
 		return nil, 0, err
 	}
 
-	slice := source[info.base : info.base+info.size]
+	pclass := len(supf) > 0 && (supf[0] == 1 || supf[0] == 4)
 
-	result := make([]byte, len(slice))
-	copy(result, slice)
+	var result []byte
 
-	for localPage := range pageCount {
-		absoluteIndex := firstPage + localPage
-		if pclass {
-			recordStart, err = pclassPageKeyOffset(supf, absoluteIndex)
+	if allSlices {
+		result = make([]byte, len(source))
+		copy(result, source)
+	} else {
+		// Thinned output: the one chosen slice.
+		slice := source[infos[0].base : infos[0].base+infos[0].size]
+		result = make([]byte, len(slice))
+		copy(result, slice)
+	}
+
+	totalPages := 0
+
+	for _, info := range infos {
+		// Where the slice starts in result: its file offset when the whole
+		// input is kept, 0 when the output is the thin slice.
+		outBase := 0
+		if allSlices {
+			outBase = info.base
+		}
+
+		pageCount := info.cryptSize / pageSize
+		firstPage := (info.base + info.cryptOff) / pageSize
+
+		recordStart := 0
+		if !pclass {
+			recordStart, err = armSupfRecordOffset(supf, pageCount, info.cpu, info.subtype)
 			if err != nil {
 				return nil, 0, err
 			}
 		}
 
-		if recordStart+32 > len(supf) {
-			return nil, 0, errors.New("truncated SUPF/SUPP page record")
+		slice := source[info.base : info.base+info.size]
+
+		for localPage := range pageCount {
+			absoluteIndex := firstPage + localPage
+			if pclass {
+				recordStart, err = pclassPageKeyOffset(supf, absoluteIndex)
+				if err != nil {
+					return nil, 0, err
+				}
+			}
+
+			if recordStart+32 > len(supf) {
+				return nil, 0, errors.New("truncated SUPF/SUPP page record")
+			}
+
+			record := supf[recordStart : recordStart+32]
+			recordStart += 32
+
+			key, err := derivePageKey(keyCipher, record[:16], uint32(absoluteIndex))
+			if err != nil {
+				return nil, 0, err
+			}
+
+			start := info.cryptOff + pageSize*localPage
+			ciphertext := slice[start : start+pageSize]
+
+			block, err := aes.NewCipher(key[:])
+			if err != nil {
+				return nil, 0, err
+			}
+
+			cipher.NewCBCDecrypter(block, record[16:32]).CryptBlocks(result[outBase+start:outBase+start+pageSize], ciphertext)
 		}
 
-		record := supf[recordStart : recordStart+32]
-		recordStart += 32
-
-		key, err := derivePageKey(keyCipher, record[:16], uint32(absoluteIndex))
-		if err != nil {
-			return nil, 0, err
-		}
-
-		start := info.cryptOff + pageSize*localPage
-		ciphertext := slice[start : start+pageSize]
-
-		block, err := aes.NewCipher(key[:])
-		if err != nil {
-			return nil, 0, err
-		}
-
-		cipher.NewCBCDecrypter(block, record[16:32]).CryptBlocks(result[start:start+pageSize], ciphertext)
+		binary.LittleEndian.PutUint32(result[outBase+info.cryptidOffset-info.base:], 0)
+		totalPages += pageCount
 	}
 
-	binary.LittleEndian.PutUint32(result[info.cryptidOffset-info.base:], 0)
-
-	return result, pageCount, nil
+	return result, totalPages, nil
 }
 
 func indexByte(b []byte, c byte) int {

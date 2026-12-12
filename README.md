@@ -104,6 +104,7 @@ decrypting it on the device. Useful flags:
 - `--on-device` - skip the offline attempt and decrypt on the device directly.
 - `--no-on-device` - never touch the device; fail if offline can't fully decrypt.
 - `--keep-watch` - keep and decrypt the Watch app instead of removing it (offline only).
+- `--all-slices` - decrypt every ARM slice of fat binaries and keep them fat, instead of thinning each binary to one slice (offline only).
 - `--patch-device-type` - expand `UIDeviceFamily` so an app built for a different device type still installs during the on-device fallback.
 - `--no-uninstall` / `--force-uninstall` - control whether the app is removed from the device after an on-device decrypt (default: removed only if this run installed it).
 
@@ -130,8 +131,8 @@ ipadecrypt testflight decrypt <app-id> [--version <version>]
 
 - Only the supported SINF/SUPF/SUPP license formats decrypt offline; apps shipping a newer, unsupported `SC_Info` format fall back to the on-device path when a device is configured.
 - The credential is per Apple account: decrypting an app requires signing in with (and having minted from) the account that owns it.
-- Only one slice per binary is decrypted: a fat binary is thinned to its plain arm64 slice, else arm64e, else arm64_32, else 32-bit ARM (armv7 when there are several). The other slices are dropped from the output. A binary with no ARM slice can't be decrypted offline.
-- A Watch app kept with `--keep-watch` is thinned like any other binary (normally to arm64_32), so it does not run on Apple Watch Series 3 or earlier.
+- By default only one slice per binary is decrypted (pass `--all-slices` to decrypt every ARM slice and keep the binary fat): a fat binary is thinned to its plain arm64 slice, else arm64e, else arm64_32, else 32-bit ARM (armv7 when there are several). The other slices are dropped from the output. A binary with no ARM slice can't be decrypted offline.
+- A Watch app kept with `--keep-watch` is thinned like any other binary (normally to arm64_32), so it does not run on Apple Watch Series 3 or earlier, unless `--all-slices` is also passed.
 - Apple Arcade apps decrypt only with the account's Arcade credential; without it they fall back to the on-device path when a device is configured.
 
 ## License
