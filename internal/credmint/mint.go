@@ -376,8 +376,16 @@ func fairplaydImage(d *sshDevice) ([]byte, error) {
 	}
 
 	image, err := d.readFile(comm)
+	tried := comm
+
+	// Rootfs-style jailbreaks: the SSH session's / is not the system root.
+	if err != nil && !strings.HasPrefix(comm, "/rootfs/") {
+		tried += ", /rootfs" + comm
+		image, err = d.readFile("/rootfs" + comm)
+	}
+
 	if err != nil {
-		return nil, fmt.Errorf("read fairplayd: %w", err)
+		return nil, fmt.Errorf("read fairplayd: %w (tried %s)", err, tried)
 	}
 
 	return image, nil
