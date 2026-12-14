@@ -690,6 +690,7 @@ func decryptBinary(source, sinf, supf, credential []byte, allSlices bool) ([]byt
 		}
 
 		binary.LittleEndian.PutUint32(result[outBase+info.cryptidOffset-info.base:], 0)
+		
 		totalPages += pageCount
 	}
 
