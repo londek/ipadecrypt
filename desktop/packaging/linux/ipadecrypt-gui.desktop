@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=ipadecrypt
+Comment=Decrypt App Store apps
+# Adjust Exec/Icon paths to where you installed the binaries, e.g.
+#   /opt/ipadecrypt/ipadecrypt-gui
+# ipadecrypt-gui looks for the `ipadecrypt` CLI next to itself, on PATH, or at
+# $IPADECRYPT_BIN.
+Exec=ipadecrypt-gui
+Icon=ipadecrypt
+Terminal=false
+Categories=Development;Utility;

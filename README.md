@@ -84,7 +84,7 @@ ipadecrypt bootstrap
 A three-step interactive wizard:
 
 1. **App Store sign-in** - Logs into the App Store. Credentials stay local in `~/.ipadecrypt/config.json`. The first sign-in downloads and caches the Apple frameworks the App Store engine emulates (~tens of MB, range-extracted from a pinned macOS image) under `~/.cache/ipadecrypt/`; later runs reuse the cache.
-2. **Credential mint** - Connects once to your jailbroken device over SSH and extracts the reusable account credential, cached under `~/.ipadecrypt/credentials/`. If an Apple Arcade app from the account is installed, it also mints the account's Arcade credential; without one that step is skipped, and you can add it later by installing an Arcade app and re-running with `--remint`.
+2. **Credential mint** - Connects once to your jailbroken device over SSH and extracts the reusable account credential, cached under `~/.ipadecrypt/credentials/`. If an Apple Arcade app from the account is installed, it also mints the account's Arcade credential; without one that step is skipped, and you can add it later by installing an Arcade app and running `ipadecrypt bootstrap --arcade`, which mints only the Arcade credential and skips the App Store sign-in.
 3. **On-device fallback check** - Verifies the device is ready to decrypt apps the offline decryptor can't handle (AppSync Unified + `appinst` present, helper uploads and execs). Best-effort: a missing prerequisite only disables that fallback and is reported, not fatal.
 
 Run it again anytime; it skips minting if a credential is already cached (pass
@@ -125,6 +125,29 @@ ipadecrypt testflight versions <app-id>
 ipadecrypt testflight link <link-or-code> [--accept]
 ipadecrypt testflight decrypt <app-id> [--version <version>]
 ```
+
+### Finding the device
+
+```sh
+ipadecrypt devices
+```
+
+Lists iOS devices on USB and scans your local network for SSH servers. The scan
+reads each server's SSH host key and never logs in. ipadecrypt saves the
+device's host key the first time it connects. If the device's IP address
+changes later, it finds the device by that key and updates the saved address
+before minting or decrypting on the device.
+
+### Graphical interface
+
+```sh
+ipadecrypt gui
+```
+
+Opens a local browser interface for setup, decrypting and TestFlight. It
+runs the same commands as above and relays their prompts (passwords,
+two-factor codes) into the page. The server listens on `127.0.0.1` only and
+requires the per-launch link it prints. `versions` is terminal-only.
 
 ## Known issues
 

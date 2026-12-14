@@ -240,8 +240,11 @@ func verifyDevice(d *sshDevice, program, udid string) error {
 // (SINF "key " atom starting with 4) instead of a regular one, as each needs
 // its own minting path. Mirrors retrieve.py trigger_app.
 func triggerApp(d *sshDevice, accountFilter []byte, arcade bool) (bundle, executable string, sinf []byte, err error) {
+	// find exits 1 when an app's folder vanishes or can't be read mid-walk
+	// (e.g. an app updating), yet still lists every other license. Any one
+	// usable license will do, so only an empty listing is a failure.
 	listing, err := d.run("find /var/containers/Bundle/Application -type f -path '*/SC_Info/*.sinf' -print0", nil)
-	if err != nil {
+	if err != nil && len(listing) == 0 {
 		return "", "", nil, fmt.Errorf("scan installed apps: %w", err)
 	}
 

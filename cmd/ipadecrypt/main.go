@@ -33,6 +33,7 @@ var (
 	bootstrapReset     bool
 	bootstrapSkipLogin bool
 	bootstrapRemint    bool
+	bootstrapArcade    bool
 
 	decryptExtVerID       string
 	decryptOutput         string
@@ -78,6 +79,7 @@ func main() {
 	bootstrap.Flags().BoolVar(&bootstrapReset, "reset", false, "forget cached credentials and re-prompt")
 	bootstrap.Flags().BoolVar(&bootstrapSkipLogin, "skip-login", false, "do not login to the App Store. ipadecrypt won't be able to use any App Store related features")
 	bootstrap.Flags().BoolVar(&bootstrapRemint, "remint", false, "re-run credential minting even if one is already cached for the account")
+	bootstrap.Flags().BoolVar(&bootstrapArcade, "arcade", false, "only mint the Apple Arcade credential (needs an Arcade app from this Apple ID on the device); skips the App Store sign-in")
 
 	bootstrapTestFlight := &cobra.Command{
 		Use:   "testflight",
@@ -160,7 +162,24 @@ func main() {
 	testFlightDecrypt.Flags().BoolVarP(&decryptVerbose, "verbose", "v", false, "print the output path during decryption")
 	testFlight.AddCommand(testFlightDecrypt)
 
-	root.AddCommand(bootstrap, decrypt, versions, testFlight)
+	gui := &cobra.Command{
+		Use:   "gui",
+		Short: "Open a local web interface for setup, decrypting and TestFlight",
+		Long:  "Serves a browser interface on 127.0.0.1 that runs ipadecrypt's commands for you. The page is reachable only from this machine and only with the per-launch link printed at start-up.",
+		Args:  cobra.NoArgs,
+		Run:   guiHandler,
+	}
+	gui.Flags().BoolVar(&guiNoBrowser, "no-browser", false, "print the URL instead of opening it in the default browser")
+
+	devices := &cobra.Command{
+		Use:   "devices",
+		Short: "List iOS devices on USB and SSH servers on the local network",
+		Long:  "Lists iOS devices attached over USB and scans this machine's local network for SSH servers, marking the configured device. The scan only reads each server's SSH host key; it never logs in.",
+		Args:  cobra.NoArgs,
+		Run:   devicesHandler,
+	}
+
+	root.AddCommand(bootstrap, decrypt, versions, testFlight, gui, devices)
 
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
