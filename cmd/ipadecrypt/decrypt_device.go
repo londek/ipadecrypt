@@ -114,6 +114,10 @@ func runDeviceDecrypt(cfg *config.Config, cleanups *cleanupStack, encPath, appBu
 		tui.Warn("--keep-watch applies to offline decryption only; the Watch app is removed from on-device output")
 	}
 
+	if decryptAllSlices {
+		tui.Warn("--all-slices applies to offline decryption only; on-device output keeps the slice the device runs")
+	}
+
 	live := tui.NewLive()
 	live.Spin("connecting to %s", deviceEndpoint(cfg.Device))
 
