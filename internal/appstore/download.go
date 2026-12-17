@@ -680,6 +680,51 @@ func packageSupportedPlatforms(path string) ([]string, error) {
 	return nil, fmt.Errorf("no top-level Info.plist in %s", path)
 }
 
+// familyPlatforms maps MDM device family tokens to the platform names a
+// package declares in CFBundleSupportedPlatforms.
+var familyPlatforms = map[string]string{
+	"iphone": "iPhoneOS",
+	"ipad":   "iPhoneOS",
+	"tvos":   "AppleTVOS",
+}
+
+// familyDisplayNames renders a device family token for the user-facing
+// fallback note.
+var familyDisplayNames = map[string]string{
+	"tvos": "tvOS",
+}
+
+// decidePlatformFallback reports the user-facing platform name (e.g. "tvOS")
+// when a package declaring a non-iOS platform should be accepted because the
+// app has no iOS build; otherwise it returns an error naming declared vs.
+// expected platforms.
+func decidePlatformFallback(pkgPlatforms, families []string) (string, error) {
+	declared := strings.Join(pkgPlatforms, "/")
+
+	if slices.Contains(families, "iphone") || slices.Contains(families, "ipad") {
+		return "", fmt.Errorf("package declares %s, but the app has an iOS build; expected an iPhoneOS package", declared)
+	}
+
+	if len(families) == 0 {
+		return "", fmt.Errorf("package declares %s, but the app's device families could not be determined", declared)
+	}
+
+	for _, family := range families {
+		platform, ok := familyPlatforms[family]
+		if !ok || !slices.Contains(pkgPlatforms, platform) {
+			continue
+		}
+
+		if name, ok := familyDisplayNames[family]; ok {
+			return name, nil
+		}
+
+		return family, nil
+	}
+
+	return "", fmt.Errorf("package declares %s, which does not match the app's device families %v", declared, families)
+}
+
 func isTopLevelAppInfoPlist(path string) bool {
 	parts := strings.Split(path, "/")
 

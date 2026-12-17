@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"howett.net/plist"
@@ -277,6 +278,48 @@ func TestPackageSupportedPlatforms(t *testing.T) {
 
 			if !slices.Equal(platforms, test.want) {
 				t.Fatalf("packageSupportedPlatforms() = %v, want %v", platforms, test.want)
+			}
+		})
+	}
+}
+
+func TestDecidePlatformFallback(t *testing.T) {
+	tests := []struct {
+		name       string
+		pkg        []string
+		families   []string
+		wantNote   string
+		wantErrSub string
+	}{
+		{name: "tvos-only app accepts AppleTVOS package", pkg: []string{"AppleTVOS"}, families: []string{"tvos"}, wantNote: "tvOS"},
+		{name: "unknown family skipped", pkg: []string{"AppleTVOS"}, families: []string{"tvos", "watchos"}, wantNote: "tvOS"},
+		{name: "universal app keeps the guard", pkg: []string{"AppleTVOS"}, families: []string{"tvos", "iphone", "ipad"}, wantErrSub: "iOS build"},
+		{name: "iphone family keeps the guard", pkg: []string{"AppleTVOS"}, families: []string{"iphone"}, wantErrSub: "iOS build"},
+		{name: "empty families fail closed", pkg: []string{"AppleTVOS"}, families: []string{}, wantErrSub: "could not be determined"},
+		{name: "mismatched platform rejected", pkg: []string{"WatchOS"}, families: []string{"tvos"}, wantErrSub: "does not match"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			note, err := decidePlatformFallback(test.pkg, test.families)
+			if test.wantErrSub != "" {
+				if err == nil {
+					t.Fatalf("decidePlatformFallback(%v, %v) = %q, nil; want error containing %q", test.pkg, test.families, note, test.wantErrSub)
+				}
+
+				if !strings.Contains(err.Error(), test.wantErrSub) {
+					t.Fatalf("error = %q; want it to contain %q", err.Error(), test.wantErrSub)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("decidePlatformFallback(%v, %v) error = %v", test.pkg, test.families, err)
+			}
+
+			if note != test.wantNote {
+				t.Fatalf("note = %q, want %q", note, test.wantNote)
 			}
 		})
 	}
