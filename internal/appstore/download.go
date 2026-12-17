@@ -23,6 +23,11 @@ import (
 type DownloadOutput struct {
 	DestinationPath string
 	Sinfs           []Sinf
+
+	// FallbackPlatform names the platform of an accepted non-iOS package
+	// (e.g. "tvOS"); empty when the package declared iPhoneOS support or
+	// carried no declaration.
+	FallbackPlatform string
 }
 
 // DownloadTicket is an App-Store-authorized download: the signed CDN URL to
@@ -35,6 +40,10 @@ type DownloadTicket struct {
 	Sinfs     []Sinf
 	Metadata  map[string]any
 	AssetInfo map[string]any
+
+	// app is the app the ticket was authorized for; the platform fallback
+	// consults its device families for non-iOS packages.
+	app App
 
 	// validatePlatform is set when the response came from a path that resolves
 	// the iPhone platform, so the package's Info.plist is checked.
@@ -109,6 +118,8 @@ type downloadItem struct {
 	Metadata  map[string]any `plist:"metadata,omitempty"`
 	AssetInfo map[string]any `plist:"asset-info,omitempty"`
 
+	app App
+
 	validatePlatform bool
 }
 
@@ -139,6 +150,7 @@ func (c *Client) PrepareDownload(acc *Account, app App, externalVersionID string
 		return DownloadTicket{}, err
 	}
 
+	item.app = app
 	item.validatePlatform = validatePlatform
 
 	return DownloadTicket(item), nil
@@ -550,14 +562,20 @@ func (c *Client) CompleteDownload(acc *Account, ticket DownloadTicket, outPath s
 		onProgress(ticket.FileSize(), ticket.FileSize())
 	}
 
+	fallbackPlatform := ""
 	if item.validatePlatform {
-		if err := validatePackagePlatform(tmp); err != nil {
+		note, perr := checkPackagePlatform(tmp, func() ([]string, error) {
+			return c.deviceFamiliesForApp(acc, ticket.app)
+		})
+		if perr != nil {
 			if removeErr := os.Remove(tmp); removeErr != nil {
-				err = errors.Join(err, fmt.Errorf("remove tmp: %w", removeErr))
+				perr = errors.Join(perr, fmt.Errorf("remove tmp: %w", removeErr))
 			}
 
-			return DownloadOutput{}, fmt.Errorf("validate package platform: %w", err)
+			return DownloadOutput{}, fmt.Errorf("validate package platform: %w", perr)
 		}
+
+		fallbackPlatform = note
 	}
 
 	if err := applyPatches(tmp, outPath, item, acc); err != nil {
@@ -568,7 +586,7 @@ func (c *Client) CompleteDownload(acc *Account, ticket DownloadTicket, outPath s
 		return DownloadOutput{}, fmt.Errorf("remove tmp: %w", err)
 	}
 
-	return DownloadOutput{DestinationPath: outPath, Sinfs: item.Sinfs}, nil
+	return DownloadOutput{DestinationPath: outPath, Sinfs: item.Sinfs, FallbackPlatform: fallbackPlatform}, nil
 }
 
 // FetchPackage reuses the Store CDN transfer and resume logic for a package.
@@ -583,56 +601,6 @@ func PatchPackage(src, dst string, ticket DownloadTicket, acc *Account) error {
 
 type platformPackageInfo struct {
 	SupportedPlatforms []string `plist:"CFBundleSupportedPlatforms,omitempty"`
-}
-
-// validatePackagePlatform requires a top-level app Info.plist to declare
-// iPhoneOS support.
-func validatePackagePlatform(path string) error {
-	const expectedPlatform = "iPhoneOS"
-
-	zr, err := zip.OpenReader(path)
-	if err != nil {
-		return fmt.Errorf("open %s: %w", path, err)
-	}
-
-	defer zr.Close()
-
-	registerAppleZIPDecompressor(&zr.Reader)
-
-	for _, f := range zr.File {
-		if !isTopLevelAppInfoPlist(f.Name) {
-			continue
-		}
-
-		rc, err := f.Open()
-		if err != nil {
-			return fmt.Errorf("open Info.plist: %w", err)
-		}
-
-		data, readErr := io.ReadAll(rc)
-		closeErr := rc.Close()
-
-		if readErr != nil {
-			return fmt.Errorf("read Info.plist: %w", readErr)
-		}
-
-		if closeErr != nil {
-			return fmt.Errorf("close Info.plist: %w", closeErr)
-		}
-
-		var info platformPackageInfo
-		if _, err := plist.Unmarshal(data, &info); err != nil {
-			return fmt.Errorf("parse Info.plist: %w", err)
-		}
-
-		// Legacy iOS apps may predate CFBundleSupportedPlatforms. Only a
-		// missing declaration qualifies; an empty or conflicting one does not.
-		if info.SupportedPlatforms == nil || slices.Contains(info.SupportedPlatforms, expectedPlatform) {
-			return nil
-		}
-	}
-
-	return fmt.Errorf("downloaded package does not declare %s support", expectedPlatform)
 }
 
 // packageSupportedPlatforms returns the platforms declared by the package's
@@ -678,6 +646,30 @@ func packageSupportedPlatforms(path string) ([]string, error) {
 	}
 
 	return nil, fmt.Errorf("no top-level Info.plist in %s", path)
+}
+
+// checkPackagePlatform verifies a downloaded package's platform. It returns
+// the user-facing platform name (e.g. "tvOS") when the package declares a
+// non-iOS platform that the app legitimately ships because it has no iOS
+// build; ("", nil) for iPhoneOS or legacy packages; an error for
+// wrong-platform packages. familiesForApp runs only for non-iOS, declaring
+// packages.
+func checkPackagePlatform(path string, familiesForApp func() ([]string, error)) (string, error) {
+	platforms, err := packageSupportedPlatforms(path)
+	if err != nil {
+		return "", err
+	}
+
+	if platforms == nil || slices.Contains(platforms, "iPhoneOS") {
+		return "", nil
+	}
+
+	families, err := familiesForApp()
+	if err != nil {
+		return "", fmt.Errorf("package declares %s; cannot verify the app's device families: %w", strings.Join(platforms, "/"), err)
+	}
+
+	return decidePlatformFallback(platforms, families)
 }
 
 // familyPlatforms maps MDM device family tokens to the platform names a

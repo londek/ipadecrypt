@@ -3,6 +3,7 @@ package appstore
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -323,4 +324,122 @@ func TestDecidePlatformFallback(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCheckPackagePlatform(t *testing.T) {
+	ipaWithPlist := func(t *testing.T, info map[string]any) string {
+		t.Helper()
+
+		data, err := plist.Marshal(info, plist.XMLFormat)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		archive := filepath.Join(t.TempDir(), "example.ipa")
+
+		out, err := os.Create(archive)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		writer := zip.NewWriter(out)
+
+		w, err := writer.Create("Payload/Example.app/Info.plist")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := out.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		return archive
+	}
+
+	t.Run("iphone package skips the families lookup", func(t *testing.T) {
+		path := ipaWithPlist(t, map[string]any{"CFBundleSupportedPlatforms": []string{"iPhoneOS"}})
+
+		note, err := checkPackagePlatform(path, func() ([]string, error) {
+			t.Fatal("families lookup ran for an iPhoneOS package")
+
+			return nil, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if note != "" {
+			t.Fatalf("note = %q, want empty", note)
+		}
+	})
+
+	t.Run("legacy package skips the families lookup", func(t *testing.T) {
+		path := ipaWithPlist(t, map[string]any{"CFBundleIdentifier": "com.example.app"})
+
+		note, err := checkPackagePlatform(path, func() ([]string, error) {
+			t.Fatal("families lookup ran for a legacy package")
+
+			return nil, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if note != "" {
+			t.Fatalf("note = %q, want empty", note)
+		}
+	})
+
+	t.Run("tvos-only app accepts the apple tv package", func(t *testing.T) {
+		path := ipaWithPlist(t, map[string]any{"CFBundleSupportedPlatforms": []string{"AppleTVOS"}})
+
+		note, err := checkPackagePlatform(path, func() ([]string, error) {
+			return []string{"tvos"}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if note != "tvOS" {
+			t.Fatalf("note = %q, want tvOS", note)
+		}
+	})
+
+	t.Run("universal app keeps the guard", func(t *testing.T) {
+		path := ipaWithPlist(t, map[string]any{"CFBundleSupportedPlatforms": []string{"AppleTVOS"}})
+
+		_, err := checkPackagePlatform(path, func() ([]string, error) {
+			return []string{"tvos", "iphone", "ipad"}, nil
+		})
+		if err == nil {
+			t.Fatal("checkPackagePlatform() = nil error; want the iOS-build guard to reject")
+		}
+
+		if !strings.Contains(err.Error(), "iOS build") {
+			t.Fatalf("error = %q; want it to contain %q", err.Error(), "iOS build")
+		}
+	})
+
+	t.Run("families lookup failure fails closed", func(t *testing.T) {
+		path := ipaWithPlist(t, map[string]any{"CFBundleSupportedPlatforms": []string{"AppleTVOS"}})
+
+		_, err := checkPackagePlatform(path, func() ([]string, error) {
+			return nil, errors.New("boom")
+		})
+		if err == nil {
+			t.Fatal("checkPackagePlatform() = nil error; want a fail-closed error")
+		}
+
+		if !strings.Contains(err.Error(), "cannot verify") || !strings.Contains(err.Error(), "boom") {
+			t.Fatalf("error = %q; want it to contain %q and %q", err.Error(), "cannot verify", "boom")
+		}
+	})
 }
