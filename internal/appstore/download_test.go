@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"howett.net/plist"
@@ -166,5 +167,117 @@ func TestPatchPackagePreservesOrdinaryIPAs(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestPackageSupportedPlatforms(t *testing.T) {
+	infoPlist := func(t *testing.T, info map[string]any) []byte {
+		t.Helper()
+
+		data, err := plist.Marshal(info, plist.XMLFormat)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return data
+	}
+
+	type entry struct {
+		name string
+		data []byte
+	}
+
+	tests := []struct {
+		name    string
+		entries []entry
+		want    []string
+		wantErr bool
+	}{
+		{
+			name: "iphone package",
+			entries: []entry{
+				{"Payload/Example.app/Info.plist", infoPlist(t, map[string]any{"CFBundleSupportedPlatforms": []string{"iPhoneOS"}})},
+				{"Payload/Example.app/Example", []byte{0xcf, 0xfa, 0xed, 0xfe}},
+			},
+			want: []string{"iPhoneOS"},
+		},
+		{
+			name: "tvos package",
+			entries: []entry{
+				{"Payload/Example.app/Info.plist", infoPlist(t, map[string]any{"CFBundleSupportedPlatforms": []string{"AppleTVOS"}})},
+				{"Payload/Example.app/Example", []byte{0xcf, 0xfa, 0xed, 0xfe}},
+			},
+			want: []string{"AppleTVOS"},
+		},
+		{
+			name: "legacy package without declaration",
+			entries: []entry{
+				{"Payload/Example.app/Info.plist", infoPlist(t, map[string]any{"CFBundleIdentifier": "com.example.app"})},
+			},
+			want: nil,
+		},
+		{
+			name: "package without top-level plist",
+			entries: []entry{
+				{"Payload/Example.app/Example", []byte{0xcf, 0xfa, 0xed, 0xfe}},
+			},
+			wantErr: true,
+		},
+		{
+			name: "malformed plist",
+			entries: []entry{
+				{"Payload/Example.app/Info.plist", []byte("not a plist")},
+			},
+			wantErr: true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			archive := filepath.Join(t.TempDir(), "example.ipa")
+
+			out, err := os.Create(archive)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			writer := zip.NewWriter(out)
+
+			for _, e := range test.entries {
+				w, err := writer.Create(e.name)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if _, err := w.Write(e.data); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := out.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			platforms, err := packageSupportedPlatforms(archive)
+			if test.wantErr {
+				if err == nil {
+					t.Fatalf("packageSupportedPlatforms() = %v, nil; want error", platforms)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("packageSupportedPlatforms() error = %v", err)
+			}
+
+			if !slices.Equal(platforms, test.want) {
+				t.Fatalf("packageSupportedPlatforms() = %v, want %v", platforms, test.want)
+			}
+		})
 	}
 }

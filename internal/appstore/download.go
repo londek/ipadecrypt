@@ -635,6 +635,51 @@ func validatePackagePlatform(path string) error {
 	return fmt.Errorf("downloaded package does not declare %s support", expectedPlatform)
 }
 
+// packageSupportedPlatforms returns the platforms declared by the package's
+// top-level app Info.plist. A nil result without an error means the plist
+// carries no declaration at all.
+func packageSupportedPlatforms(path string) ([]string, error) {
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+
+	defer zr.Close()
+
+	registerAppleZIPDecompressor(&zr.Reader)
+
+	for _, f := range zr.File {
+		if !isTopLevelAppInfoPlist(f.Name) {
+			continue
+		}
+
+		rc, err := f.Open()
+		if err != nil {
+			return nil, fmt.Errorf("open Info.plist: %w", err)
+		}
+
+		data, readErr := io.ReadAll(rc)
+		closeErr := rc.Close()
+
+		if readErr != nil {
+			return nil, fmt.Errorf("read Info.plist: %w", readErr)
+		}
+
+		if closeErr != nil {
+			return nil, fmt.Errorf("close Info.plist: %w", closeErr)
+		}
+
+		var info platformPackageInfo
+		if _, err := plist.Unmarshal(data, &info); err != nil {
+			return nil, fmt.Errorf("parse Info.plist: %w", err)
+		}
+
+		return info.SupportedPlatforms, nil
+	}
+
+	return nil, fmt.Errorf("no top-level Info.plist in %s", path)
+}
+
 func isTopLevelAppInfoPlist(path string) bool {
 	parts := strings.Split(path, "/")
 
