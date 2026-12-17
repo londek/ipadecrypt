@@ -555,6 +555,16 @@ func lookupTargetApp(as *appstore.Client, acc *appstore.Account, target decryptT
 
 var errRemoteDownloadFailed = errors.New("remote download failed")
 
+// remoteDownloadError marks a download-phase failure while keeping the cause
+// reachable through errors.Unwrap; a double-%w fmt.Errorf wrap hides it.
+type remoteDownloadError struct{ cause error }
+
+func (e *remoteDownloadError) Error() string { return e.cause.Error() }
+func (e *remoteDownloadError) Unwrap() error { return e.cause }
+func (e *remoteDownloadError) Is(target error) bool {
+	return target == errRemoteDownloadFailed
+}
+
 type remoteSourceDisposition struct {
 	path    string
 	version string
@@ -598,7 +608,7 @@ func fetchRemoteEncryptedSource(cfg *config.Config, paths *config.Paths, as *app
 	}
 
 	if _, err := as.CompleteDownload(cfg.Apple.Account(), ticket, encPath, onProgress); err != nil {
-		return remoteSourceDisposition{}, fmt.Errorf("%w: %w", errRemoteDownloadFailed, err)
+		return remoteSourceDisposition{}, &remoteDownloadError{cause: err}
 	}
 
 	return remoteSourceDisposition{
