@@ -10,7 +10,7 @@ require (
 	github.com/go-compressions/lzfse v0.3.0
 	github.com/google/uuid v1.6.0
 	github.com/juju/persistent-cookiejar v1.0.0
-	github.com/klauspost/compress v1.19.2
+	github.com/klauspost/compress v1.20.5
 	github.com/majd/go-apfs v1.0.29
 	github.com/pkg/sftp v1.13.10
 	github.com/spf13/cobra v1.10.2
