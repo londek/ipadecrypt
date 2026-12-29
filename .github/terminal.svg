@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="267" viewBox="0 0 820 267" role="img" aria-labelledby="title description">
+  <title id="title">ipadecrypt · com.example.app</title>
+  <desc id="description">Example based on a recorded run, with a sample email, storefront, bundle ID and shortened output path.</desc>
+  <style>
+    text { font: 20px ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; fill: #e6edf3 }
+    .ok { fill: #70e4aa }
+    .dim { fill: #a4b3c9 }
+    .file { fill: #78d9ec }
+  </style>
+  <rect x="1" y="1" width="818" height="265" rx="14" fill="#101620" stroke="#334052"/>
+  <g transform="translate(30 26)">
+    <circle r="6" fill="#ff655d"/>
+    <circle cx="20" r="6" fill="#ffbd44"/>
+    <circle cx="40" r="6" fill="#35c852"/>
+    <text class="dim" x="380" text-anchor="middle" y="5" style="font-size:15px">ipadecrypt</text>
+  </g>
+  <g transform="translate(32 76)">
+    <text><tspan class="ok">✓</tspan> signed in as alex@example.com (US storefront)</text>
+    <text y="32"><tspan class="ok">✓</tspan> found com.example.app on App Store</text>
+    <text y="64"><tspan class="ok">✓</tspan> cached com.example.app_15.30.1.ipa</text>
+    <text y="96"><tspan class="ok">✓</tspan> decrypted 17 binary(s), 23720 page(s) (174.7 MB
+      <tspan x="24" dy="29">→ <tspan class="file">…/com.example.app_15.30.1.decrypted.ipa</tspan>)</tspan></text>
+    <text y="157"><tspan class="ok">✓</tspan> 23 Mach-O(s) verified</text>
+  </g>
+</svg>

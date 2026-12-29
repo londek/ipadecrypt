@@ -12,9 +12,9 @@
 [![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](#license)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square)](https://github.com/londek/ipadecrypt/pulls)
 
-<img width="90%" src="https://github.com/user-attachments/assets/ba8dbd32-a2fb-49cc-afee-3aa88050718e" />
+<img width="680" src=".github/terminal.svg" alt="Example ipadecrypt output for com.example.app showing 17 binaries decrypted and 23 Mach-O files verified.">
 
-<a href="https://verislabs.io/?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=ipadecrypt"><img width="750" src=".github/sponsor-verislabs.svg" alt="Sponsored by Veris Labs: stop debugging headers. Akamai BMP sensor data (x-acf-sensor-data) for iOS apps from one request, ~10 ms, BMP 3.x to 4.4.0."></a>
+<a href="https://verislabs.io/?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=ipadecrypt"><img width="680" src=".github/sponsor-verislabs.svg" alt="Sponsored by Veris Labs: stop debugging headers. Akamai BMP sensor data (x-acf-sensor-data) for iOS apps from one request, ~10 ms, BMP 3.x to 4.4.0."></a>
 
 </div>
 
