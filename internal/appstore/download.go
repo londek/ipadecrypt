@@ -563,6 +563,7 @@ func (c *Client) CompleteDownload(acc *Account, ticket DownloadTicket, outPath s
 	}
 
 	fallbackPlatform := ""
+
 	if item.validatePlatform {
 		note, perr := checkPackagePlatform(tmp, func() ([]string, error) {
 			return c.deviceFamiliesForApp(acc, ticket.app)

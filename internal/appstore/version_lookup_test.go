@@ -8,6 +8,7 @@ import (
 
 func TestPlatformVersionLookupItemParsesDeviceFamilies(t *testing.T) {
 	var out platformVersionLookupResult
+
 	body := []byte(`{"results":{"123456":{"deviceFamilies":["tvos"],"offers":[]}}}`)
 	if err := json.Unmarshal(body, &out); err != nil {
 		t.Fatal(err)

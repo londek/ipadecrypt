@@ -21,6 +21,7 @@ func TestRemoteDownloadFailureKeepsCauseUnwrappable(t *testing.T) {
 	if got == nil {
 		t.Fatal("errors.Unwrap(err) = nil; the CLI prints the unwrapped cause, so users would see <nil>")
 	}
+
 	if got != cause {
 		t.Fatalf("errors.Unwrap(err) = %v, want %v", got, cause)
 	}
