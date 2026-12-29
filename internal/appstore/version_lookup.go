@@ -68,7 +68,8 @@ type platformVersionLookupResult struct {
 }
 
 type platformVersionLookupItem struct {
-	Offers []platformVersionLookupOffer `json:"offers,omitempty"`
+	Offers         []platformVersionLookupOffer `json:"offers,omitempty"`
+	DeviceFamilies []string                     `json:"deviceFamilies,omitempty"`
 }
 
 type platformVersionLookupOffer struct {
@@ -106,7 +107,10 @@ func (id *externalVersionID) UnmarshalJSON(data []byte) error {
 	return fmt.Errorf("invalid external version id %s", string(data))
 }
 
-func (c *Client) mdmExternalVersionID(app App, countryCode, catalog string) (string, error) {
+// mdmLookupItem fetches one app's entry from an MDM storefront catalog. A
+// missing entry yields a zero item, not an error; callers decide what absence
+// means for their query.
+func (c *Client) mdmLookupItem(app App, countryCode, catalog string) (platformVersionLookupItem, error) {
 	params := url.Values{}
 	params.Add("version", "2")
 	params.Add("id", strconv.FormatInt(app.ID, 10))
@@ -122,15 +126,23 @@ func (c *Client) mdmExternalVersionID(app App, countryCode, catalog string) (str
 
 	res, err := c.send("request", http.MethodGet, lookupURL, nil, nil, formatJSON, &out)
 	if err != nil {
-		return "", fmt.Errorf("mdm lookup (%s): %w", catalog, err)
+		return platformVersionLookupItem{}, fmt.Errorf("mdm lookup (%s): %w", catalog, err)
 	}
 
 	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("mdm lookup (%s): status %d", catalog, res.StatusCode)
+		return platformVersionLookupItem{}, fmt.Errorf("mdm lookup (%s): status %d", catalog, res.StatusCode)
 	}
 
-	item, ok := out.Results[strconv.FormatInt(app.ID, 10)]
-	if !ok || len(item.Offers) == 0 {
+	return out.Results[strconv.FormatInt(app.ID, 10)], nil
+}
+
+func (c *Client) mdmExternalVersionID(app App, countryCode, catalog string) (string, error) {
+	item, err := c.mdmLookupItem(app, countryCode, catalog)
+	if err != nil {
+		return "", err
+	}
+
+	if len(item.Offers) == 0 {
 		return "", fmt.Errorf("mdm lookup (%s): no offers", catalog)
 	}
 
@@ -149,6 +161,35 @@ func (c *Client) mdmExternalVersionID(app App, countryCode, catalog string) (str
 	}
 
 	return id, nil
+}
+
+// deviceFamiliesForApp returns the app's device families (e.g. ["iphone",
+// "ipad", "tvos"]) from the MDM storefront catalogs, trying the same catalog
+// order as lookupLatestExternalVersionID.
+func (c *Client) deviceFamiliesForApp(acc *Account, app App) ([]string, error) {
+	countryCode, err := c.CountryCodeFromStoreFront(acc.StoreFront)
+	if err != nil {
+		return nil, fmt.Errorf("device families: resolve country code: %w", err)
+	}
+
+	var lastErr error
+
+	for _, catalog := range []string{"enterprisestore", "iphone", "ipad"} {
+		item, err := c.mdmLookupItem(app, countryCode, catalog)
+		if err != nil {
+			lastErr = err
+
+			continue
+		}
+
+		if len(item.DeviceFamilies) > 0 {
+			return item.DeviceFamilies, nil
+		}
+
+		lastErr = fmt.Errorf("mdm lookup (%s): no device families", catalog)
+	}
+
+	return nil, fmt.Errorf("device families: app %d: %w", app.ID, lastErr)
 }
 
 type catalogVersionLookupResult struct {
