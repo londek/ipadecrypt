@@ -74,7 +74,7 @@ func signInGrandSlam(ctx context.Context, client *http.Client, endpoint string, 
 }
 
 func grandSlamRequest(ctx context.Context, client *http.Client, endpoint string, headers http.Header, fields map[string]any) (map[string]any, error) {
-	cpd := map[string]any{"bootstrap": true, "icscrec": true, "loc": "en_US", "pbe": false, "prkgen": true, "svct": "iCloud"}
+	cpd := map[string]any{"bootstrap": true, "capp": "Xcode", "icscrec": true, "loc": "en_US", "pbe": false, "prkgen": true, "svct": "iCloud"}
 	for _, key := range []string{"X-Apple-I-MD", "X-Apple-I-MD-M", "X-Apple-I-MD-LU", "X-Apple-I-MD-RINFO", "X-Mme-Device-Id", "X-MMe-Client-Info", "X-Apple-I-Client-Time", "X-Apple-I-TimeZone", "X-Apple-Locale"} {
 		value := headers.Get(key)
 		if !headerValue(value, 32768) {
@@ -95,6 +95,9 @@ func grandSlamRequest(ctx context.Context, client *http.Client, endpoint string,
 		return nil, errors.New("create GrandSlam request")
 	}
 	request.Header = headers.Clone()
+	request.Header.Set("X-Apple-App-Info", "com.apple.gs.xcode.auth")
+	request.Header.Set("X-Apple-Client-App-Name", "Xcode")
+	request.Header.Set("X-Apple-I-Client-Bundle-Id", "com.apple.dt.Xcode")
 	request.Header.Set("Content-Type", "text/x-xml-plist")
 	request.Header.Set("Accept", "*/*")
 	// Do not let callers accidentally forward credentials to a redirect target.

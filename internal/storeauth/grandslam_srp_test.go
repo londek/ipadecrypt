@@ -73,6 +73,18 @@ func TestSignInGrandSlam(t *testing.T) {
 						return
 					}
 					fields := request.Request
+					if cpd, ok := fields["cpd"].(map[string]any); !ok || cpd["capp"] != "Xcode" {
+						t.Error("missing GrandSlam client identity")
+					}
+					for name, want := range map[string]string{
+						"X-Apple-App-Info":           "com.apple.gs.xcode.auth",
+						"X-Apple-Client-App-Name":    "Xcode",
+						"X-Apple-I-Client-Bundle-Id": "com.apple.dt.Xcode",
+					} {
+						if r.Header.Get(name) != want {
+							t.Errorf("header %s = %q, want %q", name, r.Header.Get(name), want)
+						}
+					}
 					if fields["u"] != user {
 						t.Error("wrong account")
 					}
