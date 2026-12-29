@@ -50,6 +50,7 @@ func VerifyGrandSlam(ctx context.Context, client *http.Client, headers http.Head
 	trusted := headers.Clone()
 	trusted.Set("X-Apple-Identity-Token", base64.StdEncoding.EncodeToString([]byte(account.ADSID+":"+account.VerificationToken)))
 	trusted.Set("X-Apple-App-Info", "com.apple.gs.xcode.auth")
+	trusted.Set("X-Apple-Client-App-Name", "Xcode")
 	trusted.Set("User-Agent", "Xcode")
 	trusted.Set("Accept", "text/x-xml-plist")
 	if code != "" {

@@ -41,6 +41,9 @@ func TestVerifyGrandSlam(t *testing.T) {
 					}
 					body = `<plist><dict><key>urls</key><dict><key>trustedDeviceSecondaryAuth</key><string>` + test.endpoint + `</string><key>validateCode</key><string>` + test.endpoint + `</string></dict></dict></plist>`
 				} else {
+					if r.Header.Get("X-Apple-Client-App-Name") != "Xcode" {
+						t.Error("missing verification client identity")
+					}
 					if calls != 2 || r.Header.Get("X-Apple-Identity-Token") != "YWNjb3VudDp0b2tlbg==" || r.Header.Get("security-code") != test.code {
 						t.Error("wrong verification request")
 					}
