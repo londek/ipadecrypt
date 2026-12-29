@@ -313,6 +313,10 @@ func decryptHandler(cmd *cobra.Command, args []string) {
 		} else {
 			live.OK("downloaded %s", filepath.Base(encPath))
 		}
+
+		if disposition.platform != "" {
+			tui.Info("this app has no iOS build; downloaded the %s build instead", disposition.platform)
+		}
 	}
 
 	//
@@ -566,9 +570,10 @@ func (e *remoteDownloadError) Is(target error) bool {
 }
 
 type remoteSourceDisposition struct {
-	path    string
-	version string
-	kind    sourceDisposition
+	path     string
+	version  string
+	kind     sourceDisposition
+	platform string
 }
 
 func fetchRemoteEncryptedSource(cfg *config.Config, paths *config.Paths, as *appstore.Client, app appstore.App, extVerID string, onAuth func(authEvent), onProgress func(cur, total int64)) (remoteSourceDisposition, error) {
@@ -607,14 +612,16 @@ func fetchRemoteEncryptedSource(cfg *config.Config, paths *config.Paths, as *app
 		}, nil
 	}
 
-	if _, err := as.CompleteDownload(cfg.Apple.Account(), ticket, encPath, onProgress); err != nil {
+	out, err := as.CompleteDownload(cfg.Apple.Account(), ticket, encPath, onProgress)
+	if err != nil {
 		return remoteSourceDisposition{}, &remoteDownloadError{cause: err}
 	}
 
 	return remoteSourceDisposition{
-		path:    encPath,
-		version: ticket.Version(),
-		kind:    sourceDispositionDownloaded,
+		path:     encPath,
+		version:  ticket.Version(),
+		kind:     sourceDispositionDownloaded,
+		platform: out.FallbackPlatform,
 	}, nil
 }
 
