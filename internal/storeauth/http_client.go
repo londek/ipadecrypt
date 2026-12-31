@@ -3,25 +3,26 @@ package storeauth
 
 import (
 	"bytes"
-	"context"
 	"crypto/tls"
 	"crypto/x509"
+	_ "embed"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"time"
 )
 
-const (
-	appleRootURL  = "https://www.apple.com/appleca/AppleIncRootCertificate.cer"
-	rootSizeLimit = 64 << 10
-)
+// apple_root_ca.cer is Apple Root CA, the trust anchor of Apple's
+// authentication services. It is the legacy
+// https://www.apple.com/appleca/AppleIncRootCertificate.cer certificate.
+//
+//go:embed apple_root_ca.cer
+var appleRootCertificate []byte
 
 // NewHTTPClient returns the isolated client used for Apple authentication.
 func NewHTTPClient(jar http.CookieJar) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: systemRootsWithApple()}
 
 	return &http.Client{
 		Transport: transport,
@@ -39,63 +40,49 @@ func isUnknownAuthority(err error) bool {
 	return errors.As(err, &unknown)
 }
 
-func installAppleRoot(ctx context.Context, client *http.Client) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, appleRootURL, nil)
-	if err != nil {
-		return fmt.Errorf("create Apple root request: %w", err)
-	}
-
-	downloader := &http.Client{
-		Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}},
-		Timeout:   15 * time.Second,
-		CheckRedirect: func(request *http.Request, _ []*http.Request) error {
-			if request.URL.Scheme != "https" || request.URL.Hostname() != "www.apple.com" {
-				return errors.New("apple root redirect is not trusted")
-			}
-
-			return nil
-		},
-	}
-
-	response, err := downloader.Do(request)
-	if err != nil {
-		return fmt.Errorf("download Apple root: %w", err)
-	}
-	defer response.Body.Close()
-
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("download Apple root: HTTP %d", response.StatusCode)
-	}
-
-	data, err := io.ReadAll(io.LimitReader(response.Body, rootSizeLimit+1))
-	if err != nil {
-		return fmt.Errorf("read Apple root: %w", err)
-	}
-	if len(data) > rootSizeLimit {
-		return errors.New("apple root exceeds size limit")
-	}
-
-	certificate, err := x509.ParseCertificate(data)
-	if err != nil {
-		return fmt.Errorf("parse Apple root: %w", err)
-	}
-	if !validAppleRoot(certificate, time.Now()) {
-		return errors.New("downloaded Apple root is invalid")
-	}
-
+// systemRootsWithApple returns the host trust store plus Apple's root CA. The
+// root is embedded because Apple's CDN does not serve the legacy certificate
+// download in every region (it answers 403/404 in mainland China), which made
+// every first sign-in fail before it reached the Store.
+func systemRootsWithApple() *x509.CertPool {
 	roots, _ := x509.SystemCertPool()
 	if roots == nil {
 		roots = x509.NewCertPool()
 	}
-	roots.AddCert(certificate)
 
+	if certificate, err := appleRootCA(time.Now()); err == nil {
+		roots.AddCert(certificate)
+	}
+
+	return roots
+}
+
+func appleRootCA(now time.Time) (*x509.Certificate, error) {
+	certificate, err := x509.ParseCertificate(appleRootCertificate)
+	if err != nil {
+		return nil, fmt.Errorf("parse Apple root: %w", err)
+	}
+	if !validAppleRoot(certificate, now) {
+		return nil, errors.New("bundled Apple root is invalid")
+	}
+
+	return certificate, nil
+}
+
+func installAppleRoot(client *http.Client) error {
 	transport, ok := client.Transport.(*http.Transport)
 	if !ok {
 		return errors.New("apple authentication transport is unsupported")
 	}
+
+	config := transport.TLSClientConfig
+	if config == nil {
+		config = &tls.Config{}
+	}
+
 	updated := transport.Clone()
-	updated.TLSClientConfig = transport.TLSClientConfig.Clone()
-	updated.TLSClientConfig.RootCAs = roots
+	updated.TLSClientConfig = config.Clone()
+	updated.TLSClientConfig.RootCAs = systemRootsWithApple()
 	updated.TLSClientConfig.MinVersion = tls.VersionTLS12
 	transport.CloseIdleConnections()
 	client.Transport = updated

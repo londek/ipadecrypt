@@ -193,7 +193,7 @@ func sendMachineProvisioning(ctx context.Context, client *http.Client, endpoint 
 
 	response, err := send()
 	if isUnknownAuthority(err) {
-		if rootErr := installAppleRoot(ctx, client); rootErr != nil {
+		if rootErr := installAppleRoot(client); rootErr != nil {
 			return nil, fmt.Errorf("install Apple provisioning root: %w", rootErr)
 		}
 
