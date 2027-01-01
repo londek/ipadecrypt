@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"io"
 
-	"github.com/go-compressions/lzfse"
+	"github.com/londek/ipadecrypt/internal/sap/assets"
 )
 
 const appleLZFSEMethod = 99
@@ -30,7 +30,7 @@ func (r *appleLZFSEReader) Read(p []byte) (int, error) {
 		if r.err == nil {
 			var uncompressed []byte
 
-			uncompressed, r.err = lzfse.Decompress(compressed)
+			uncompressed, r.err = assets.DecompressLZFSE(compressed)
 			r.reader = bytes.NewReader(uncompressed)
 		}
 	}
