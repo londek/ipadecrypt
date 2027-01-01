@@ -3,12 +3,29 @@ package assets
 import (
 	"encoding/binary"
 	"errors"
+	"strings"
+
+	"github.com/go-compressions/lzfse"
 )
+
+// DecompressLZFSE decodes src, retrying with padded streams when the decoder
+// rejects a short one. Callers must verify the decoded data: AEA segments carry
+// a SHA-256 and ZIP members a CRC-32.
+func DecompressLZFSE(src []byte) ([]byte, error) {
+	decoded, err := lzfse.Decompress(src)
+	if err != nil && strings.Contains(err.Error(), "fse: stream too short") {
+		padded, e := padLZFSEStreams(src)
+		if e == nil {
+			decoded, err = lzfse.Decompress(padded)
+		}
+	}
+
+	return decoded, err
+}
 
 // padLZFSEStreams supplies unused low accumulator bytes for short FSE streams.
 // Apple's decoder can read those bytes before the payload; the pure Go decoder
 // bounds each stream separately and otherwise rejects valid short payloads.
-// This is only used on authenticated AEA data, whose decoded SHA-256 is checked.
 func padLZFSEStreams(src []byte) ([]byte, error) {
 	var out []byte
 
